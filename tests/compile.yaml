@@ -1,0 +1,72 @@
+esphome:
+  name: lightbar-compile
+
+esp32:
+  variant: esp32c3
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [xiaomi_lightbar]
+
+spi:
+  clk_pin: GPIO6
+  mosi_pin: GPIO7
+  miso_pin: GPIO5
+
+xiaomi_lightbar:
+  id: lightbar_hub
+  cs_pin: GPIO10
+  ce_pin: GPIO4
+  data_rate: 1MHz
+  pa_level: LOW
+  channel: 68
+  tx_repeats: 20
+  tx_interval: 10ms
+
+light:
+  - platform: xiaomi_lightbar
+    name: "Monitor Light Bar"
+    xiaomi_lightbar_id: lightbar_hub
+    serial: 0xABCDEF
+
+event:
+  - platform: xiaomi_lightbar
+    name: "Light Bar Remote"
+    xiaomi_lightbar_id: lightbar_hub
+    serial: 0x123456
+    forward_to: 0xABCDEF
+    device_class: button
+    on_turn_clockwise:
+      then:
+        - logger.log:
+            format: "cw %u"
+            args: [x]
+    on_press:
+      then:
+        - logger.log: "press"
+
+button:
+  - platform: xiaomi_lightbar
+    name: "Pair"
+    xiaomi_lightbar_id: lightbar_hub
+    serial: 0xABCDEF
+    type: pair
+  - platform: xiaomi_lightbar
+    name: "Resync"
+    xiaomi_lightbar_id: lightbar_hub
+    serial: 0xABCDEF
+    type: resync
+  - platform: xiaomi_lightbar
+    name: "Toggle"
+    xiaomi_lightbar_id: lightbar_hub
+    serial: 0xABCDEF
+    type: toggle_internal_state
