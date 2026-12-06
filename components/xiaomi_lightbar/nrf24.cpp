@@ -74,6 +74,7 @@ bool XiaomiLightbarHub::configure_radio_() {
     return false;
   this->ce_pin_->digital_write(true);
   delayMicroseconds(130);
+  this->tx_active_ = false;
   return true;
 }
 
@@ -90,6 +91,28 @@ bool XiaomiLightbarHub::radio_profile_ok_() {
          this->read_register_(FEATURE) == (1U << EN_DYN_ACK);
 }
 
+void XiaomiLightbarHub::enter_tx_mode_() {
+  this->ce_pin_->digital_write(false);
+  this->write_register_(CONFIG, 1U << PWR_UP);
+  this->write_register_(EN_RXADDR, 0);
+  this->write_register_(TX_ADDR, SEND_ADDRESS, sizeof(SEND_ADDRESS));
+  this->write_register_(RX_ADDR_P0, SEND_ADDRESS, sizeof(SEND_ADDRESS));
+  this->write_register_(STATUS, RF24_TX_DS | RF24_TX_DF);
+  this->tx_active_ = true;
+}
+
+void XiaomiLightbarHub::enter_rx_mode_() {
+  this->ce_pin_->digital_write(false);
+  this->write_register_(RX_ADDR_P0, RECEIVE_ADDRESS, sizeof(RECEIVE_ADDRESS));
+  this->write_register_(RX_PW_P0, PAYLOAD_SIZE);
+  this->write_register_(EN_RXADDR, 1);
+  this->write_register_(STATUS, RF24_TX_DS | RF24_TX_DF);
+  this->write_register_(CONFIG, (1U << PWR_UP) | (1U << PRIM_RX));
+  this->ce_pin_->digital_write(true);
+  delayMicroseconds(130);
+  this->tx_active_ = false;
+}
+
 bool XiaomiLightbarHub::read_packet_(uint8_t *packet) {
   if (this->read_register_(FIFO_STATUS) & (1U << RX_EMPTY))
     return false;
@@ -102,8 +125,9 @@ bool XiaomiLightbarHub::read_packet_(uint8_t *packet) {
 }
 
 bool XiaomiLightbarHub::transmit_(const uint8_t *packet) {
-  this->ce_pin_->digital_write(false);
-  this->write_register_(CONFIG, 1U << PWR_UP);
+  const bool was_tx = this->tx_active_;
+  if (!was_tx)
+    this->enter_tx_mode_();
   this->write_register_(STATUS, RF24_TX_DS | RF24_TX_DF);
   this->enable();
   this->transfer_byte(W_TX_PAYLOAD_NO_ACK);
@@ -117,16 +141,15 @@ bool XiaomiLightbarHub::transmit_(const uint8_t *packet) {
   while (!((status = this->read_register_(STATUS)) & (RF24_TX_DS | RF24_TX_DF))) {
     if (millis() - started >= TX_TIMEOUT_MS)
       break;
-    yield();
+    delayMicroseconds(20);
   }
   this->ce_pin_->digital_write(false);
   this->write_register_(STATUS, RF24_TX_DS | RF24_TX_DF);
   const bool sent = (status & (RF24_TX_DS | RF24_TX_DF)) == RF24_TX_DS;
   if (!sent)
     this->radio_command_(FLUSH_TX);
-  this->write_register_(CONFIG, (1U << PWR_UP) | (1U << PRIM_RX));
-  this->ce_pin_->digital_write(true);
-  delayMicroseconds(130);
+  if (!was_tx)
+    this->enter_rx_mode_();
   return sent;
 }
 

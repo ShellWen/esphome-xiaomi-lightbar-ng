@@ -318,7 +318,18 @@ int main() {
         "one loop delivers three queued commands");
   check(target.commands == std::vector<std::pair<uint8_t,uint8_t>>({{1,1},{4,1},{5,1}}),
         "forwarded commands update the local light state");
-  check(hardware::sent.size() == 1 && hardware::receiving(), "RX resumes after the first TX repeat");
+  check(hardware::sent.size() == 1 && !hardware::receiving(), "radio stays in TX mode across a burst");
+  run(hub, 120);
+  bool valid = hardware::sent.size() == 60;
+  for (unsigned i=0; i<hardware::sent.size(); ++i) {
+    const auto &data = hardware::sent[i];
+    auto crc = crc16_lightbar(data.data(), 15);
+    valid &= data[8] == 0xAF && data[9] == 0x43 && data[10] == 0x0C
+             && data[12] == uint8_t(i/20 + 1)
+             && data[13] == std::vector<uint8_t>({1,4,5})[i/20]
+             && data[15] == (crc >> 8) && data[16] == (crc & 255);
+  }
+  check(valid && hardware::receiving(), "forwarding preserves target, command, order, CRC and resumes RX after burst");
 
   auto corrupt = frame(4, 2); corrupt[13] ^= 0x20;
   auto foreign = frame(4, 2); foreign[0] ^= 0x20;
@@ -329,18 +340,9 @@ int main() {
   hardware::receive(frame(4, 2, 7));
   hub.loop();
   check(remote.commands.size() == 4 && remote.commands.back() == std::make_pair(uint8_t(2), uint8_t(7)),
-        "new remote action arrives while the previous TX burst is pending");
-  run(hub, 200);
-  bool valid = hardware::sent.size() >= 80;
-  for (unsigned i=0; i<80 && i<hardware::sent.size(); ++i) {
-    const auto &data = hardware::sent[i];
-    auto crc = crc16_lightbar(data.data(), 15);
-    valid &= data[8] == 0xAF && data[9] == 0x43 && data[10] == 0x0C
-             && data[12] == uint8_t(i/20 + 1)
-             && data[13] == std::vector<uint8_t>({1,4,5,2})[i/20]
-             && data[15] == (crc >> 8) && data[16] == (crc & 255);
-  }
-  check(valid && hardware::receiving(), "forwarding preserves target, command, order, CRC and 20 repeats");
+        "new remote action arrives after burst finishes");
+  run(hub, 40);
+  check(hardware::sent.size() == 80 && hardware::receiving(), "fourth command completes 20 repeats and resumes RX");
 
   const auto payload = hardware::sent.front();
   hardware::receive(frame(5, 6));
@@ -357,9 +359,9 @@ int main() {
   hardware::outcome = 0;
   hardware::us = (uint64_t(UINT32_MAX)-30) * 1000;
   started = hardware::us;
-  check(!hub.transmit_(payload.data()) && hardware::us-started >= 5000 && hardware::us-started < 6000
+  check(!hub.transmit_(payload.data()) && hardware::us-started >= 20000 && hardware::us-started < 21000
         && !hardware::queued && hardware::receiving() && hardware::rx.size() == 1,
-        "TX timeout is 5 ms, survives millis rollover and restores RX");
+        "TX timeout is 20 ms, survives millis rollover and restores RX");
   hardware::outcome = 0x20;
   hub.loop();
   check(remote.commands.back() == std::make_pair(uint8_t(6), uint8_t(1)),

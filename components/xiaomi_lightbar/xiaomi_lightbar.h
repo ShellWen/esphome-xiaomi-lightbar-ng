@@ -69,7 +69,7 @@ class XiaomiLightbarHub : public Component,
   static constexpr uint8_t PAYLOAD_SIZE = 17;
   static constexpr uint8_t TX_QUEUE_SIZE = 8;
   static constexpr uint8_t RX_STATE_SIZE = 16;
-  static constexpr uint32_t TX_TIMEOUT_MS = 5;
+  static constexpr uint32_t TX_TIMEOUT_MS = 20;
   static constexpr uint32_t RADIO_CHECK_INTERVAL_MS = 1000;
 
   void setup() override;
@@ -106,6 +106,8 @@ class XiaomiLightbarHub : public Component,
   void radio_command_(uint8_t command);
   bool configure_radio_();
   bool radio_profile_ok_();
+  void enter_tx_mode_();
+  void enter_rx_mode_();
   bool read_packet_(uint8_t *packet);
   bool transmit_(const uint8_t *packet);
   uint8_t next_sequence_(uint32_t serial);
@@ -128,6 +130,7 @@ class XiaomiLightbarHub : public Component,
   uint32_t last_tx_ms_{0};
 
   bool radio_ready_{false};
+  bool tx_active_{false};
   bool lights_initialized_{false};
   uint32_t last_profile_check_ms_{0};
   uint32_t last_crc_warn_ms_{0};

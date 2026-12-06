@@ -36,7 +36,7 @@ void XiaomiLightbarHub::loop() {
     this->lights_initialized_ = true;
   }
 
-  if (now - this->last_profile_check_ms_ >= RADIO_CHECK_INTERVAL_MS) {
+  if (!this->tx_active_ && now - this->last_profile_check_ms_ >= RADIO_CHECK_INTERVAL_MS) {
     this->last_profile_check_ms_ = now;
     if (!this->radio_ready_ || !this->radio_profile_ok_()) {
       ESP_LOGW(TAG, "Restoring lightbar radio profile");
@@ -49,20 +49,30 @@ void XiaomiLightbarHub::loop() {
   }
   this->high_frequency_loop_.start();
 
-  uint8_t packet[PAYLOAD_SIZE];
-  for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
-    this->on_radio_data_(packet, sizeof(packet));
+  if (!this->tx_active_) {
+    uint8_t packet[PAYLOAD_SIZE];
+    for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
+      this->on_radio_data_(packet, sizeof(packet));
+  }
 
-  const uint32_t tx_now = millis();
-  if (this->tx_count_ > 0 && tx_now - this->last_tx_ms_ >= this->tx_interval_) {
-    TxJob &job = this->tx_queue_[this->tx_head_];
-    if (!this->transmit_(job.frame))
-      ESP_LOGW(TAG, "Radio transmission failed");
-    this->last_tx_ms_ = tx_now;
-    if (--job.repeats_left == 0) {
-      this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
-      --this->tx_count_;
+  if (this->tx_count_ > 0) {
+    if (!this->tx_active_)
+      this->enter_tx_mode_();
+    const uint32_t tx_now = millis();
+    if (tx_now - this->last_tx_ms_ >= this->tx_interval_) {
+      TxJob &job = this->tx_queue_[this->tx_head_];
+      if (!this->transmit_(job.frame))
+        ESP_LOGW(TAG, "Radio transmission failed");
+      this->last_tx_ms_ = tx_now;
+      if (--job.repeats_left == 0) {
+        this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
+        --this->tx_count_;
+      }
+      if (this->tx_count_ == 0)
+        this->enter_rx_mode_();
     }
+  } else if (this->tx_active_) {
+    this->enter_rx_mode_();
   }
 }
 
