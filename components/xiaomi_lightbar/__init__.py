@@ -39,7 +39,7 @@ CONFIG_SCHEMA = spi.spi_device_schema(cs_pin_required=True).extend(
     {
         cv.GenerateID(): cv.declare_id(XiaomiLightbarHub),
         cv.Required(CONF_CE_PIN): pins.gpio_output_pin_schema,
-        cv.Optional(CONF_PA_LEVEL, default="LOW"): cv.enum(PA_LEVELS, upper=True),
+        cv.Optional(CONF_PA_LEVEL, default="MAX"): cv.enum(PA_LEVELS, upper=True),
         cv.Optional(spi.CONF_SPI_MODE): cv.enum(
             {"MODE0": spi.SPI_MODE_OPTIONS["MODE0"]}, upper=True
         ),

@@ -117,7 +117,7 @@ class XiaomiLightbarHub : public Component,
   void handle_packet_(const uint8_t *data);
 
   GPIOPin *ce_pin_{nullptr};
-  nRF24L01::rf24_pa_dbm_e pa_level_{nRF24L01::RF24_PA_LOW};
+  nRF24L01::rf24_pa_dbm_e pa_level_{nRF24L01::RF24_PA_MAX};
   HighFrequencyLoopRequester high_frequency_loop_;
   uint8_t channel_{68};
   uint8_t tx_repeats_{20};

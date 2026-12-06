@@ -42,8 +42,8 @@ xiaomi_lightbar:
   id: lightbar_hub
   cs_pin: GPIO10
   ce_pin: GPIO4
-  data_rate: 8MHz
-  pa_level: LOW
+  data_rate: 1MHz
+  pa_level: MAX
 
 light:
   - platform: xiaomi_lightbar
@@ -95,7 +95,7 @@ it instead.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `channel` | `68` | RF channel (2406/2015/2043/2068 MHz are the observed ones) |
-| `pa_level` | `LOW` | `MIN`, `LOW`, `HIGH`, `MAX` |
+| `pa_level` | `MAX` | `MIN`, `LOW`, `HIGH`, `MAX` |
 | `tx_repeats` | `20` | Repeats per command; lower it for lower latency |
 | `tx_interval` | `10ms` | Delay between repeats |
 
