@@ -24,7 +24,6 @@ PA_LEVELS = {
 }
 
 CONF_CE_PIN = "ce_pin"
-CONF_RX_CHANNELS = "rx_channels"
 CONF_PA_LEVEL = "pa_level"
 CONF_TX_REPEATS = "tx_repeats"
 CONF_TX_INTERVAL = "tx_interval"
@@ -45,9 +44,6 @@ CONFIG_SCHEMA = spi.spi_device_schema(cs_pin_required=True).extend(
             {"MODE0": spi.SPI_MODE_OPTIONS["MODE0"]}, upper=True
         ),
         cv.Optional(CONF_CHANNEL, default=68): cv.int_range(min=0, max=125),
-        cv.Optional(CONF_RX_CHANNELS): cv.All(
-            cv.ensure_list(cv.int_range(min=0, max=125)), cv.Length(min=1, max=8)
-        ),
         cv.Optional(CONF_TX_REPEATS, default=20): cv.int_range(min=1, max=255),
         cv.Optional(
             CONF_TX_INTERVAL, default="10ms"
@@ -68,8 +64,6 @@ async def to_code(config):
     cg.add(var.set_ce_pin(ce_pin))
     cg.add(var.set_pa_level(config[CONF_PA_LEVEL]))
     cg.add(var.set_channel(config[CONF_CHANNEL]))
-    for channel in config.get(CONF_RX_CHANNELS, [config[CONF_CHANNEL]]):
-        cg.add(var.add_rx_channel(channel))
     cg.add(var.set_tx_repeats(config[CONF_TX_REPEATS]))
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL]))
 

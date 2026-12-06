@@ -51,7 +51,7 @@ inline void update() {
 }
 inline uint8_t status() {
   update();
-  return (reg[7] & 0x70) | (rx.empty() ? 0x0E : (rx.front().pipe << 1));
+  return (reg[7] & 0x70) | (rx.empty() ? 0x0E : 0);
 }
 inline void set_ce(bool value) {
   if (value && !ce && (reg[0] & 3) == 2 && queued
@@ -62,22 +62,13 @@ inline void set_ce(bool value) {
   ce = value;
 }
 inline bool receiving() {
-  return ce && reg[0] == 3 && reg[1] == 0 && (reg[2] & 3) == 3 && reg[0x11] == 17 && reg[0x12] == 12
+  return ce && reg[0] == 3 && reg[1] == 0 && (reg[2] & 1) && reg[0x11] == 17
          && (reg[6] & 0x28) == 8
-         && addresses[0x0A] == std::array<uint8_t, 5>{0xAA, 0xAA, 0xAA, 0xAA, 0xAA}
-         && addresses[0x0B] == std::array<uint8_t, 5>{0x1C, 0xDD, 0x14, 0x39, 0x53};
+         && addresses[0x0A] == std::array<uint8_t, 5>{0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
 }
 inline bool receive(const std::array<uint8_t, 17> &frame) {
   if (!receiving() || rx.size() == 3) return false;
   rx.push_back(RxEntry{0, 17, frame});
-  reg[7] |= 0x40;
-  return true;
-}
-inline bool receive_alt(const std::array<uint8_t, 12> &raw) {
-  if (!receiving() || rx.size() == 3) return false;
-  RxEntry entry{1, 12, {}};
-  for (unsigned i = 0; i < 12; ++i) entry.data[i] = raw[i];
-  rx.push_back(entry);
   reg[7] |= 0x40;
   return true;
 }
@@ -185,27 +176,19 @@ class LightTraits {
   void set_max_mireds(float value) { max_mireds = value; }
 };
 struct LightColorValues {
+  ColorMode color_mode{ColorMode::COLOR_TEMPERATURE};
   bool on{false};
   float brightness{0};
   float color_temperature{0};
   bool is_on() const { return on; }
   float get_brightness() const { return brightness; }
   float get_color_temperature() const { return color_temperature; }
+  void set_color_mode(ColorMode mode) { color_mode = mode; }
+  void set_state(bool value) { on = value; }
+  void set_brightness(float value) { brightness = value; }
+  void set_color_temperature(float value) { color_temperature = value; }
 };
 class LightState;
-class LightCall {
- public:
-  explicit LightCall(LightState *state) : state_(state) {}
-  LightCall &set_state(bool value) { has_state_ = true; state_value_ = value; return *this; }
-  LightCall &set_brightness(float value) { has_brightness_ = true; brightness_ = value; return *this; }
-  LightCall &set_color_temperature(float value) { has_temperature_ = true; temperature_ = value; return *this; }
-  void perform();
- private:
-  LightState *state_;
-  bool has_state_{false}; bool state_value_{false};
-  bool has_brightness_{false}; float brightness_{0};
-  bool has_temperature_{false}; float temperature_{0};
-};
 class LightOutput {
  public:
   virtual ~LightOutput() = default;
@@ -216,15 +199,22 @@ class LightOutput {
 class LightState {
  public:
   LightColorValues current_values;
+  LightColorValues remote_values;
   LightOutput *output{nullptr};
-  LightCall make_call() { return LightCall(this); }
+  bool next_write{false};
+  bool set_external_state(const LightColorValues &values) {
+    if (next_write) return false;
+    current_values = values;
+    remote_values = values;
+    return true;
+  }
+  void loop() {
+    if (next_write && output != nullptr) {
+      next_write = false;
+      output->write_state(this);
+    }
+  }
 };
-inline void LightCall::perform() {
-  if (has_state_) state_->current_values.on = state_value_;
-  if (has_brightness_) state_->current_values.brightness = brightness_;
-  if (has_temperature_) state_->current_values.color_temperature = temperature_;
-  if (state_->output != nullptr) state_->output->write_state(state_);
-}
 }
 namespace event {
 class Event {
@@ -367,9 +357,9 @@ int main() {
   hardware::outcome = 0;
   hardware::us = (uint64_t(UINT32_MAX)-30) * 1000;
   started = hardware::us;
-  check(!hub.transmit_(payload.data()) && hardware::us-started >= 2000 && hardware::us-started < 3000
+  check(!hub.transmit_(payload.data()) && hardware::us-started >= 5000 && hardware::us-started < 6000
         && !hardware::queued && hardware::receiving() && hardware::rx.size() == 1,
-        "TX timeout is 2 ms, survives millis rollover and restores RX");
+        "TX timeout is 5 ms, survives millis rollover and restores RX");
   hardware::outcome = 0x20;
   hub.loop();
   check(remote.commands.back() == std::make_pair(uint8_t(6), uint8_t(1)),
@@ -397,32 +387,12 @@ int main() {
   check(remote.commands.size() == 7, "RX sequence rollover does not discard a new action");
 
   hardware::reg[3] = 0xFF;
-  delay(10001); hub.loop();
+  delay(1001); hub.loop();
   check(!hardware::ce && !HighFrequencyLoopRequester::active, "unavailable radio releases high-frequency polling");
   auto clock = hardware::us;
   hardware::reset(); hardware::us = clock;
-  delay(10001); hub.loop();
+  delay(1001); hub.loop();
   check(hardware::receiving() && HighFrequencyLoopRequester::active, "radio recovery reapplies the complete profile");
-
-  // --- alternate 12-byte RX pipe ---
-  hardware::reset(); hardware::sent.clear();
-  Hub alt_hub;
-  Remote alt_remote;
-  alt_remote.set_serial(0x224411);
-  alt_hub.set_ce_pin(&pin);
-  alt_hub.set_tx_repeats(1);
-  alt_hub.register_remote(&alt_remote);
-  alt_hub.setup();
-  {
-    auto plain = plain_frame(20, 2, 4);
-    std::array<uint8_t, 12> alt{};
-    for (unsigned i = 0; i < 12; ++i) alt[i] = plain[i + 5];
-    bool accepted = hardware::receive_alt(alt);
-    alt_hub.loop();
-    check(accepted && alt_remote.commands.size() == 1
-          && alt_remote.commands.back() == std::make_pair(uint8_t(2), uint8_t(4)),
-          "alternate 12-byte RX pipe decodes a frame without bit shifting");
-  }
 
   // --- TX queue is bounded ---
   hardware::reset(); hardware::sent.clear();
@@ -433,33 +403,6 @@ int main() {
   run(queue_hub, 12);
   check(hardware::sent.size() == Hub::TX_QUEUE_SIZE && hardware::sent.front()[14] == 2,
         "TX queue drops the oldest command instead of growing without bound");
-
-  // --- multi-channel RX polling ---
-  hardware::reset(); hardware::sent.clear();
-  Hub hop_hub;
-  hop_hub.set_ce_pin(&pin);
-  hop_hub.set_channel(68);
-  hop_hub.add_rx_channel(6);
-  hop_hub.add_rx_channel(43);
-  hop_hub.add_rx_channel(68);
-  hop_hub.setup();
-  bool seen6 = false, seen43 = false, seen68 = false;
-  for (unsigned i = 0; i < 20; ++i) {
-    delay(4);
-    hop_hub.loop();
-    seen6 |= hardware::reg[5] == 6;
-    seen43 |= hardware::reg[5] == 43;
-    seen68 |= hardware::reg[5] == 68;
-  }
-  check(seen6 && seen43 && seen68 && hardware::receiving(),
-        "RX polling visits every configured channel and leaves the radio listening");
-  hop_hub.set_tx_repeats(1);
-  hop_hub.send_command(0x010203, 0x01, 0);
-  delay(10);
-  hop_hub.loop();
-  check(hardware::sent.size() == 1 && hardware::reg[5] == 68,
-        "transmission switches back to the lamp channel");
-
   // --- light absolute state, remote sync, resync ---
   hardware::reset(); hardware::sent.clear();
   Hub light_hub;
@@ -480,38 +423,44 @@ int main() {
   bool sequence = hardware::sent.size() == 5;
   if (sequence) {
     sequence = hardware::sent[0][13] == 0x01 && hardware::sent[0][14] == 0x00
-            && hardware::sent[1][13] == 0x04 && hardware::sent[1][14] == 0xF0
+            && hardware::sent[1][13] == 0x05 && hardware::sent[1][14] == 0xF0
             && hardware::sent[2][13] == 0x04 && hardware::sent[2][14] == 0x08
             && hardware::sent[3][13] == 0x02 && hardware::sent[3][14] == 0xF0
-            && hardware::sent[4][13] == 0x02 && hardware::sent[4][14] == 0x0F;
+            && hardware::sent[4][13] == 0x03 && hardware::sent[4][14] == 0x0F;
   }
   check(sequence, "on and absolute brightness/temperature use toggle, saturate, step");
 
   previous = hardware::sent.size();
   light.on_remote_command(COMMAND_BRIGHTER, 3);
-  check(hardware::sent.size() == previous
+  state.loop();
+  run(light_hub, 12);
+  check(hardware::sent.size() == previous && !state.next_write
         && state.current_values.brightness > 10.9f / 15.0f && state.current_values.brightness < 11.1f / 15.0f,
-        "forwarded rotation publishes the updated brightness without re-sending");
+        "forwarded rotation publishes the updated brightness without scheduling a write");
   light.on_remote_command(COMMAND_ON_OFF, 0);
-  check(!state.current_values.on, "forwarded on/off updates the HA state");
+  state.loop();
+  run(light_hub, 12);
+  check(hardware::sent.size() == previous && !state.current_values.on,
+        "forwarded on/off updates the HA state without echoing RF");
   light.on_remote_command(COMMAND_ON_OFF, 0);
+  state.loop();
   check(state.current_values.on, "a second forwarded on/off turns the state back on");
 
   previous = hardware::sent.size();
   light.request_resync();
   run(light_hub, 12);
   check(hardware::sent.size() == previous + 4
-        && hardware::sent[previous][13] == 0x04 && hardware::sent[previous][14] == 0xF0
+        && hardware::sent[previous][13] == 0x05 && hardware::sent[previous][14] == 0xF0
         && hardware::sent[previous+1][13] == 0x04 && hardware::sent[previous+1][14] == 11
         && hardware::sent[previous+2][13] == 0x02 && hardware::sent[previous+2][14] == 0xF0
-        && hardware::sent[previous+3][13] == 0x02 && hardware::sent[previous+3][14] == 15,
+        && hardware::sent[previous+3][13] == 0x03 && hardware::sent[previous+3][14] == 15,
         "resync re-sends the absolute state when the light is on");
 
   state.current_values.on = true;
   state.current_values.color_temperature = 370.0f;
   light.write_state(&state);
   run(light_hub, 12);
-  check(hardware::sent.back()[13] == 0x02 && hardware::sent.back()[14] == 0x00,
+  check(hardware::sent.back()[13] == 0x03 && hardware::sent.back()[14] == 0x00,
         "warmest mireds maps to step 0");
 
   // --- event triggers fan out and pass the step ---

@@ -11,8 +11,8 @@ namespace xiaomi_lightbar {
 
 static const char *const TAG = "xiaomi_lightbar";
 
-// Protocol constants verified against lamperez/xiaomi-lightbar-nrf24 and
-// lightbar2mqtt.
+static const uint8_t PREAMBLE[8] = {0x53, 0x39, 0x14, 0xDD, 0x1C, 0x49, 0x34, 0x12};
+
 void XiaomiLightbarHub::setup() {
   this->ce_pin_->setup();
   this->ce_pin_->digital_write(false);
@@ -49,21 +49,12 @@ void XiaomiLightbarHub::loop() {
   }
   this->high_frequency_loop_.start();
 
-  // The stock remote hops across several channels; a single receiver can only
-  // cover one at a time. Cycle through the configured channels while idle.
-  if (this->rx_channels_.size() > 1 &&
-      now - this->last_rx_hop_ms_ >= RX_HOP_INTERVAL_MS) {
-    this->last_rx_hop_ms_ = now;
-    this->rx_channel_index_ = (this->rx_channel_index_ + 1) % this->rx_channels_.size();
-    this->select_channel_(this->rx_channels_[this->rx_channel_index_]);
-  }
-
-  for (uint8_t packets = 0; packets < 3 && this->read_packet_(); ++packets) {
-  }
+  uint8_t packet[PAYLOAD_SIZE];
+  for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
+    this->on_radio_data_(packet, sizeof(packet));
 
   const uint32_t tx_now = millis();
   if (this->tx_count_ > 0 && tx_now - this->last_tx_ms_ >= this->tx_interval_) {
-    this->select_channel_(this->channel_);
     TxJob &job = this->tx_queue_[this->tx_head_];
     if (!this->transmit_(job.frame))
       ESP_LOGW(TAG, "Radio transmission failed");
@@ -151,6 +142,18 @@ XiaomiLightbarHub::RxState &XiaomiLightbarHub::rx_state_for_(uint32_t serial) {
   state.last_seq = 0;
   state.seen = false;
   return state;
+}
+
+void XiaomiLightbarHub::on_radio_data_(const uint8_t *raw, uint8_t len) {
+  if (len < PAYLOAD_SIZE)
+    return;
+  uint8_t data[PAYLOAD_SIZE];
+  data[0] = 0x50 | (raw[0] >> 5);
+  for (uint8_t i = 1; i < PAYLOAD_SIZE; i++) {
+    data[i] = static_cast<uint8_t>(((raw[i - 1] >> 1) & 0x0F) << 4) |
+              static_cast<uint8_t>((raw[i - 1] & 0x01) << 3) | static_cast<uint8_t>(raw[i] >> 5);
+  }
+  this->handle_packet_(data);
 }
 
 void XiaomiLightbarHub::handle_packet_(const uint8_t *data) {

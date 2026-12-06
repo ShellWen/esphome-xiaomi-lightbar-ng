@@ -98,22 +98,10 @@ it instead.
 | `pa_level` | `LOW` | `MIN`, `LOW`, `HIGH`, `MAX` |
 | `tx_repeats` | `20` | Repeats per command; lower it for lower latency |
 | `tx_interval` | `10ms` | Delay between repeats |
-| `rx_channels` | `[channel]` | Channels to poll while receiving; e.g. `[6, 15, 43, 68]` for the stock remote's hopping sequence |
 
-SPI mode is fixed to MODE0 and 8 MHz is recommended (`data_rate: 8MHz`); the
-radio link is fixed to 2 Mbps, 5-byte addresses, hardware CRC and auto-ACK
-disabled, and NO_ACK transmission.
-`channel` is the lamp's channel and is always used for transmission.
-`rx_channels` defaults to just that channel; listing several polls them every
-3 ms while no command is being sent, which increases the chance of catching a
-hopping remote at the cost of a slightly narrower window per channel. The stock
-remote's channels appear in pairs (6/7, 15/16, 43/44, 68/69); if one list does
-not help, try the +1 variants and single-channel lists.
-
-The receiver listens on two pipes at once: `0xAAAAAAAAAA` with a 17-byte payload
-and the bit-shifted frame used by lightbar2mqtt, and `0x533914DD1C` with a
-12-byte payload that is byte-aligned (the scan scheme from lamperez). Whichever
-pipe receives a valid frame first is used; no configuration is needed.
+SPI mode is fixed to MODE0 (`data_rate: 1MHz`); the radio link is fixed to
+2 Mbps, 17-byte payloads, 5-byte addresses, hardware CRC and auto-ACK disabled,
+and NO_ACK transmission.
 
 ### `light`
 

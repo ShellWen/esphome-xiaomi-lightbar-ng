@@ -49,12 +49,6 @@ void XiaomiLightbarLight::initialize_light_state() {
 void XiaomiLightbarLight::write_state(light::LightState *state) {
   const bool want_on = state->current_values.is_on();
 
-  if (this->suppress_send_) {
-    // State came from on_remote_command()/toggle_internal_state(); sync only.
-    this->assumed_on_ = want_on;
-    this->suppress_send_ = false;
-    return;
-  }
 
   if (this->parent_ == nullptr)
     return;
@@ -71,9 +65,7 @@ void XiaomiLightbarLight::write_state(light::LightState *state) {
   const uint8_t brightness_step =
       static_cast<uint8_t>(state->current_values.get_brightness() * MAX_STEP + 0.5f);
   if (!this->has_brightness_ || brightness_step != this->brightness_step_) {
-    // Saturate to the bottom, then step up to the absolute value. The bar applies
-    // the latched saturation together with the second command.
-    this->parent_->send_command(this->light_serial_, COMMAND_BRIGHTER, OPTION_SATURATE);
+    this->parent_->send_command(this->light_serial_, COMMAND_DIMMER, OPTION_SATURATE);
     this->parent_->send_command(this->light_serial_, COMMAND_BRIGHTER, brightness_step);
     this->brightness_step_ = brightness_step;
     this->has_brightness_ = true;
@@ -82,7 +74,7 @@ void XiaomiLightbarLight::write_state(light::LightState *state) {
   const uint8_t temperature_step = mireds_to_step(state->current_values.get_color_temperature());
   if (!this->has_temperature_ || temperature_step != this->temperature_step_) {
     this->parent_->send_command(this->light_serial_, COMMAND_COOLER, OPTION_SATURATE);
-    this->parent_->send_command(this->light_serial_, COMMAND_COOLER, temperature_step);
+    this->parent_->send_command(this->light_serial_, COMMAND_WARMER, temperature_step);
     this->temperature_step_ = temperature_step;
     this->has_temperature_ = true;
   }
@@ -126,17 +118,14 @@ void XiaomiLightbarLight::on_remote_command(uint8_t command, uint8_t options) {
 void XiaomiLightbarLight::publish_state_() {
   if (this->state_ == nullptr)
     return;
-  this->suppress_send_ = true;
-  auto call = this->state_->make_call();
-  call.set_state(this->assumed_on_);
+  light::LightColorValues values = this->state_->current_values;
+  values.set_color_mode(light::ColorMode::COLOR_TEMPERATURE);
+  values.set_state(this->assumed_on_);
   if (this->has_brightness_)
-    call.set_brightness(this->brightness_step_ / static_cast<float>(MAX_STEP));
+    values.set_brightness(this->brightness_step_ / static_cast<float>(MAX_STEP));
   if (this->has_temperature_)
-    call.set_color_temperature(step_to_mireds(this->temperature_step_));
-  call.perform();
-  // perform() may skip write_state() when nothing changed; never leave the
-  // suppression flag armed for the next real HA command.
-  this->suppress_send_ = false;
+    values.set_color_temperature(step_to_mireds(this->temperature_step_));
+  this->state_->set_external_state(values);
 }
 
 void XiaomiLightbarLight::request_resync() {

@@ -27,12 +27,11 @@ class XiaomiLightbarLight : public light::LightOutput,
   void publish_state_();
 
   light::LightState *state_{nullptr};
-  bool assumed_on_{false};
+  bool assumed_on_{true};
   bool has_brightness_{false};
   uint8_t brightness_step_{0};
   bool has_temperature_{false};
   uint8_t temperature_step_{0};
-  bool suppress_send_{false};
 };
 
 }  // namespace xiaomi_lightbar
