@@ -71,6 +71,7 @@ class XiaomiLightbarHub : public Component,
   // NO_ACK transmission completes in ~260 us; anything longer means the radio
   // is wedged and the loop must not stall on it.
   static constexpr uint32_t TX_TIMEOUT_MS = 5;
+  static constexpr uint32_t RX_HOP_INTERVAL_MS = 4;
 
   void setup() override;
   void loop() override;
@@ -80,6 +81,7 @@ class XiaomiLightbarHub : public Component,
   void set_ce_pin(GPIOPin *pin) { this->ce_pin_ = pin; }
   void set_pa_level(nRF24L01::rf24_pa_dbm_e level) { this->pa_level_ = level; }
   void set_channel(uint8_t channel) { this->channel_ = channel; }
+  void add_rx_channel(uint8_t channel) { this->rx_channels_.push_back(channel); }
   void set_tx_repeats(uint8_t repeats) { this->tx_repeats_ = repeats; }
   void set_tx_interval(uint32_t interval_ms) { this->tx_interval_ = interval_ms; }
 
@@ -106,6 +108,7 @@ class XiaomiLightbarHub : public Component,
   void radio_command_(uint8_t command);
   bool configure_radio_();
   bool radio_profile_ok_();
+  void select_channel_(uint8_t channel);
   bool read_packet_(uint8_t *packet);
   bool transmit_(const uint8_t *packet);
   uint8_t next_sequence_(uint32_t serial);
@@ -118,6 +121,10 @@ class XiaomiLightbarHub : public Component,
   nRF24L01::rf24_pa_dbm_e pa_level_{nRF24L01::RF24_PA_LOW};
   HighFrequencyLoopRequester high_frequency_loop_;
   uint8_t channel_{68};
+  std::vector<uint8_t> rx_channels_;
+  uint8_t rx_channel_index_{0};
+  uint8_t current_channel_{0};
+  uint32_t last_rx_hop_ms_{0};
   uint8_t tx_repeats_{20};
   uint32_t tx_interval_{10};
 

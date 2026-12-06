@@ -51,6 +51,7 @@ bool XiaomiLightbarHub::configure_radio_() {
   this->write_register_(SETUP_AW, 3);
   this->write_register_(SETUP_RETR, 0);
   this->write_register_(RF_CH, this->channel_);
+  this->current_channel_ = this->channel_;
   this->write_register_(RF_SETUP, (1U << RF_DR_HIGH) | (static_cast<uint8_t>(this->pa_level_) << 1) | 1U);
   delayMicroseconds(200);
   this->write_register_(FEATURE, 1U << EN_DYN_ACK);
@@ -77,11 +78,20 @@ bool XiaomiLightbarHub::configure_radio_() {
   return true;
 }
 
+void XiaomiLightbarHub::select_channel_(uint8_t channel) {
+  if (this->current_channel_ == channel)
+    return;
+  this->write_register_(RF_CH, channel);
+  this->current_channel_ = channel;
+  delayMicroseconds(130);
+}
+
 bool XiaomiLightbarHub::radio_profile_ok_() {
   const uint8_t expected_rf_setup =
       (1U << RF_DR_HIGH) | (static_cast<uint8_t>(this->pa_level_) << 1);
   return this->read_register_(CONFIG) == ((1U << PWR_UP) | (1U << PRIM_RX)) &&
-         this->read_register_(SETUP_AW) == 3 && this->read_register_(RF_CH) == this->channel_ &&
+         this->read_register_(SETUP_AW) == 3 &&
+         this->read_register_(RF_CH) == this->current_channel_ &&
          (this->read_register_(RF_SETUP) & RF_SETUP_PROFILE_MASK) ==
              (expected_rf_setup & RF_SETUP_PROFILE_MASK) &&
          this->read_register_(EN_AA) == 0 && this->read_register_(EN_RXADDR) == 1 &&

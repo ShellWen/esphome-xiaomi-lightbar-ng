@@ -29,6 +29,7 @@ xiaomi_lightbar:
   data_rate: 1MHz
   pa_level: LOW
   channel: 68
+  rx_channels: [6, 15, 43, 68]
   tx_repeats: 20
   tx_interval: 10ms
 

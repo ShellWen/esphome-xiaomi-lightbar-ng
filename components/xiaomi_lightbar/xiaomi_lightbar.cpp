@@ -51,12 +51,22 @@ void XiaomiLightbarHub::loop() {
   }
   this->high_frequency_loop_.start();
 
+  // The stock remote hops across several channels; a single receiver can only
+  // cover one at a time. Cycle through the configured channels while idle.
+  if (this->rx_channels_.size() > 1 &&
+      now - this->last_rx_hop_ms_ >= RX_HOP_INTERVAL_MS) {
+    this->last_rx_hop_ms_ = now;
+    this->rx_channel_index_ = (this->rx_channel_index_ + 1) % this->rx_channels_.size();
+    this->select_channel_(this->rx_channels_[this->rx_channel_index_]);
+  }
+
   uint8_t packet[PAYLOAD_SIZE];
   for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
     this->on_radio_data_(packet, sizeof(packet));
 
   const uint32_t tx_now = millis();
   if (this->tx_count_ > 0 && tx_now - this->last_tx_ms_ >= this->tx_interval_) {
+    this->select_channel_(this->channel_);
     TxJob &job = this->tx_queue_[this->tx_head_];
     if (!this->transmit_(job.frame))
       ESP_LOGW(TAG, "Radio transmission failed");

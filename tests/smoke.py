@@ -396,6 +396,31 @@ int main() {
   check(hardware::sent.size() == Hub::TX_QUEUE_SIZE && hardware::sent.front()[14] == 2,
         "TX queue drops the oldest command instead of growing without bound");
 
+  // --- multi-channel RX polling ---
+  hardware::reset(); hardware::sent.clear();
+  Hub hop_hub;
+  hop_hub.set_ce_pin(&pin);
+  hop_hub.set_channel(68);
+  hop_hub.add_rx_channel(6);
+  hop_hub.add_rx_channel(43);
+  hop_hub.add_rx_channel(68);
+  hop_hub.setup();
+  bool seen6 = false, seen43 = false, seen68 = false;
+  for (unsigned i = 0; i < 20; ++i) {
+    delay(4);
+    hop_hub.loop();
+    seen6 |= hardware::reg[5] == 6;
+    seen43 |= hardware::reg[5] == 43;
+    seen68 |= hardware::reg[5] == 68;
+  }
+  check(seen6 && seen43 && seen68, "RX polling visits every configured channel");
+  hop_hub.set_tx_repeats(1);
+  hop_hub.send_command(0x010203, 0x01, 0);
+  delay(10);
+  hop_hub.loop();
+  check(hardware::sent.size() == 1 && hardware::reg[5] == 68,
+        "transmission switches back to the lamp channel");
+
   // --- light absolute state, remote sync, resync ---
   hardware::reset(); hardware::sent.clear();
   Hub light_hub;
