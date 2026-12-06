@@ -80,6 +80,7 @@ class XiaomiLightbarHub : public Component,
   void set_channel(uint8_t channel) { this->channel_ = channel; }
   void set_tx_repeats(uint8_t repeats) { this->tx_repeats_ = repeats; }
   void set_tx_interval(uint32_t interval_ms) { this->tx_interval_ = interval_ms; }
+  void set_high_frequency_polling(bool enabled) { this->high_frequency_polling_ = enabled; }
 
   void send_command(uint32_t serial, uint8_t command, uint8_t options = 0x00);
 
@@ -126,10 +127,15 @@ class XiaomiLightbarHub : public Component,
   uint32_t last_tx_ms_{0};
 
   bool radio_ready_{false};
+  bool high_frequency_polling_{false};
   uint32_t last_profile_check_ms_{0};
-  uint32_t last_crc_warn_ms_{0};
-  uint16_t crc_fail_count_{0};
-
+  uint32_t last_stats_ms_{0};
+  uint32_t rx_raw_count_{0};
+  uint32_t rx_full_count_{0};
+  uint32_t rx_foreign_count_{0};
+  uint32_t rx_crc_fail_count_{0};
+  uint32_t rx_dup_count_{0};
+  uint32_t rx_ok_count_{0};
   std::map<uint32_t, uint8_t> tx_sequence_;
   RxState rx_state_[RX_STATE_SIZE];
   uint8_t rx_state_count_{0};

@@ -27,6 +27,7 @@ CONF_CE_PIN = "ce_pin"
 CONF_PA_LEVEL = "pa_level"
 CONF_TX_REPEATS = "tx_repeats"
 CONF_TX_INTERVAL = "tx_interval"
+CONF_HIGH_FREQUENCY_POLLING = "high_frequency_polling"
 CONF_XIAOMI_LIGHTBAR_ID = "xiaomi_lightbar_id"
 CONF_SERIAL = "serial"
 CONF_COMMAND = "command"
@@ -48,6 +49,7 @@ CONFIG_SCHEMA = spi.spi_device_schema(cs_pin_required=True).extend(
         cv.Optional(
             CONF_TX_INTERVAL, default="10ms"
         ): cv.positive_time_period_milliseconds,
+        cv.Optional(CONF_HIGH_FREQUENCY_POLLING, default=False): cv.boolean,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -66,6 +68,7 @@ async def to_code(config):
     cg.add(var.set_channel(config[CONF_CHANNEL]))
     cg.add(var.set_tx_repeats(config[CONF_TX_REPEATS]))
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL]))
+    cg.add(var.set_high_frequency_polling(config[CONF_HIGH_FREQUENCY_POLLING]))
 
 
 SEND_COMMAND_SCHEMA = cv.Schema(

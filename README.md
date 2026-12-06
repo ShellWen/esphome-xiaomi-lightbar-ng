@@ -98,6 +98,7 @@ it instead.
 | `pa_level` | `MAX` | `MIN`, `LOW`, `HIGH`, `MAX` |
 | `tx_repeats` | `20` | Repeats per command; lower it for lower latency |
 | `tx_interval` | `10ms` | Delay between repeats |
+| `high_frequency_polling` | `false` | Request ESPHome's continuous loop instead of the normal 16 ms tick |
 
 SPI mode is fixed to MODE0 (`data_rate: 1MHz`); the radio link is fixed to
 2 Mbps, 17-byte payloads, 5-byte addresses, hardware CRC and auto-ACK disabled,

@@ -20,11 +20,13 @@ void XiaomiLightbarHub::setup() {
   delay(10);
   this->radio_ready_ = this->configure_radio_();
   this->last_profile_check_ms_ = millis();
-  if (this->radio_ready_)
+  this->last_stats_ms_ = this->last_profile_check_ms_;
+  if (this->radio_ready_ && this->high_frequency_polling_)
     this->high_frequency_loop_.start();
-  else
+  else if (!this->radio_ready_)
     ESP_LOGE(TAG, "nRF24 radio not responding; retrying in loop");
 }
+
 
 void XiaomiLightbarHub::loop() {
   const uint32_t now = millis();
@@ -40,8 +42,10 @@ void XiaomiLightbarHub::loop() {
     this->high_frequency_loop_.stop();
     return;
   }
-  this->high_frequency_loop_.start();
-
+  if (this->high_frequency_polling_)
+    this->high_frequency_loop_.start();
+  else
+    this->high_frequency_loop_.stop();
   uint8_t packet[PAYLOAD_SIZE];
   for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
     this->on_radio_data_(packet, sizeof(packet));
@@ -55,6 +59,22 @@ void XiaomiLightbarHub::loop() {
     if (--job.repeats_left == 0) {
       this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
       --this->tx_count_;
+    }
+  }
+
+  if (now - this->last_stats_ms_ >= 5000) {
+    this->last_stats_ms_ = now;
+    if (this->rx_raw_count_ > 0) {
+      ESP_LOGD(TAG, "RX 5s: raw=%u full=%u foreign=%u crc_fail=%u dup=%u ok=%u",
+               (unsigned) this->rx_raw_count_, (unsigned) this->rx_full_count_,
+               (unsigned) this->rx_foreign_count_, (unsigned) this->rx_crc_fail_count_,
+               (unsigned) this->rx_dup_count_, (unsigned) this->rx_ok_count_);
+      this->rx_raw_count_ = 0;
+      this->rx_full_count_ = 0;
+      this->rx_foreign_count_ = 0;
+      this->rx_crc_fail_count_ = 0;
+      this->rx_dup_count_ = 0;
+      this->rx_ok_count_ = 0;
     }
   }
 }
@@ -157,21 +177,15 @@ void XiaomiLightbarHub::on_radio_data_(const uint8_t *raw, uint8_t len) {
 }
 
 void XiaomiLightbarHub::handle_packet_(const uint8_t *data) {
-  if (memcmp(data, PREAMBLE, sizeof(PREAMBLE)) != 0)
+  if (memcmp(data, PREAMBLE, sizeof(PREAMBLE)) != 0) {
+    this->rx_foreign_count_++;
     return;  // not a lightbar frame
+  }
 
   uint16_t calculated = crc16_lightbar(data, 15);
   uint16_t received = (static_cast<uint16_t>(data[15]) << 8) | data[16];
   if (calculated != received) {
-    // CRC failures are common on this shared 2.4 GHz band; logging every one
-    // would itself slow the receive path down.
-    this->crc_fail_count_++;
-    const uint32_t now = millis();
-    if (now - this->last_crc_warn_ms_ >= 5000) {
-      ESP_LOGW(TAG, "Ignoring %u packet(s) with wrong checksum", this->crc_fail_count_);
-      this->last_crc_warn_ms_ = now;
-      this->crc_fail_count_ = 0;
-    }
+    this->rx_crc_fail_count_++;
     return;
   }
 
@@ -183,11 +197,13 @@ void XiaomiLightbarHub::handle_packet_(const uint8_t *data) {
 
   // Each action is transmitted ~20x with the same sequence number.
   RxState &state = this->rx_state_for_(serial);
-  if (state.seen && state.last_seq == seq)
+  if (state.seen && state.last_seq == seq) {
+    this->rx_dup_count_++;
     return;
+  }
+  this->rx_ok_count_++;
   state.seen = true;
   state.last_seq = seq;
-
   for (auto *remote : this->remotes_) {
     if (remote->get_serial() == serial) {
       auto forward_to = remote->get_forward_to();

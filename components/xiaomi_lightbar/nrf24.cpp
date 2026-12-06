@@ -98,6 +98,9 @@ bool XiaomiLightbarHub::read_packet_(uint8_t *packet) {
       this->write_register_(STATUS, RF24_RX_DR);
     return false;
   }
+  if (this->read_register_(FIFO_STATUS) & (1U << RX_FULL))
+    this->rx_full_count_++;
+  this->rx_raw_count_++;
   this->enable();
   this->transfer_byte(R_RX_PAYLOAD);
   this->read_array(packet, PAYLOAD_SIZE);

@@ -305,7 +305,7 @@ int main() {
   FakeLight target;
   remote.set_serial(0x224411); remote.set_forward_to(0xAF430C);
   target.set_serial(0xAF430C);
-  hub.set_ce_pin(&pin); hub.register_remote(&remote); hub.register_light(&target); hub.setup();
+  hub.set_ce_pin(&pin); hub.set_high_frequency_polling(true); hub.register_remote(&remote); hub.register_light(&target); hub.setup();
   check(hardware::receiving() && (hardware::reg[7] & 0x70) == 0
         && !hardware::features_locked && HighFrequencyLoopRequester::active,
         "boot unlocks NO_ACK, enters RX and tolerates RF_SETUP bit 0 reading 0");

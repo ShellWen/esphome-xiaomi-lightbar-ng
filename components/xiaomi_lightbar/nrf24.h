@@ -60,6 +60,7 @@ constexpr uint8_t RF_PWR_HIGH = 2;
 constexpr uint8_t RX_DR = 6;
 constexpr uint8_t TX_DS = 5;
 constexpr uint8_t MAX_RT = 4;
+constexpr uint8_t RX_FULL = 1;
 constexpr uint8_t RX_EMPTY = 0;
 constexpr uint8_t EN_DYN_ACK = 0;
 
