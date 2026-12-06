@@ -13,8 +13,6 @@ static const char *const TAG = "xiaomi_lightbar";
 
 // Protocol constants verified against lamperez/xiaomi-lightbar-nrf24 and
 // lightbar2mqtt.
-static const uint8_t PREAMBLE[8] = {0x53, 0x39, 0x14, 0xDD, 0x1C, 0x49, 0x34, 0x12};
-
 void XiaomiLightbarHub::setup() {
   this->ce_pin_->setup();
   this->ce_pin_->digital_write(false);
@@ -38,7 +36,7 @@ void XiaomiLightbarHub::loop() {
     this->lights_initialized_ = true;
   }
 
-  if (now - this->last_profile_check_ms_ >= 1000) {
+  if (now - this->last_profile_check_ms_ >= RADIO_CHECK_INTERVAL_MS) {
     this->last_profile_check_ms_ = now;
     if (!this->radio_ready_ || !this->radio_profile_ok_()) {
       ESP_LOGW(TAG, "Restoring lightbar radio profile");
@@ -60,9 +58,8 @@ void XiaomiLightbarHub::loop() {
     this->select_channel_(this->rx_channels_[this->rx_channel_index_]);
   }
 
-  uint8_t packet[PAYLOAD_SIZE];
-  for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
-    this->on_radio_data_(packet, sizeof(packet));
+  for (uint8_t packets = 0; packets < 3 && this->read_packet_(); ++packets) {
+  }
 
   const uint32_t tx_now = millis();
   if (this->tx_count_ > 0 && tx_now - this->last_tx_ms_ >= this->tx_interval_) {
@@ -156,20 +153,6 @@ XiaomiLightbarHub::RxState &XiaomiLightbarHub::rx_state_for_(uint32_t serial) {
   return state;
 }
 
-void XiaomiLightbarHub::on_radio_data_(const uint8_t *raw, uint8_t len) {
-  if (len < PAYLOAD_SIZE)
-    return;
-  // De-shift the raw baseband bytes back into a proper frame. See lamperez's
-  // notes: https://github.com/lamperez/xiaomi-lightbar-nrf24#baseband-packet-format
-  uint8_t data[PAYLOAD_SIZE];
-  data[0] = 0x50 | (raw[0] >> 5);
-  for (uint8_t i = 1; i < PAYLOAD_SIZE; i++) {
-    data[i] = static_cast<uint8_t>(((raw[i - 1] >> 1) & 0x0F) << 4) |
-              static_cast<uint8_t>((raw[i - 1] & 0x01) << 3) | static_cast<uint8_t>(raw[i] >> 5);
-  }
-  this->handle_packet_(data);
-}
-
 void XiaomiLightbarHub::handle_packet_(const uint8_t *data) {
   if (memcmp(data, PREAMBLE, sizeof(PREAMBLE)) != 0)
     return;  // not a lightbar frame
@@ -177,7 +160,15 @@ void XiaomiLightbarHub::handle_packet_(const uint8_t *data) {
   uint16_t calculated = crc16_lightbar(data, 15);
   uint16_t received = (static_cast<uint16_t>(data[15]) << 8) | data[16];
   if (calculated != received) {
-    ESP_LOGW(TAG, "Ignoring packet with wrong checksum");
+    // CRC failures are common on this shared 2.4 GHz band; logging every one
+    // would itself slow the receive path down.
+    this->crc_fail_count_++;
+    const uint32_t now = millis();
+    if (now - this->last_crc_warn_ms_ >= 5000) {
+      ESP_LOGW(TAG, "Ignoring %u packet(s) with wrong checksum", this->crc_fail_count_);
+      this->last_crc_warn_ms_ = now;
+      this->crc_fail_count_ = 0;
+    }
     return;
   }
 

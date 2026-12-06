@@ -29,6 +29,9 @@ enum Command : uint8_t {
 // absolute step this sets an absolute value without visible intermediate states.
 static const uint8_t OPTION_SATURATE = 0xF0;
 
+// First 8 bytes of every frame (the remote's synchronization sequence).
+static const uint8_t PREAMBLE[8] = {0x53, 0x39, 0x14, 0xDD, 0x1C, 0x49, 0x34, 0x12};
+
 class XiaomiLightbarRemoteBase {
  public:
   virtual ~XiaomiLightbarRemoteBase() = default;
@@ -66,12 +69,14 @@ class XiaomiLightbarHub : public Component,
                                                spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_1MHZ> {
  public:
   static constexpr uint8_t PAYLOAD_SIZE = 17;
+  static constexpr uint8_t ALT_PAYLOAD_SIZE = 12;
   static constexpr uint8_t TX_QUEUE_SIZE = 8;
   static constexpr uint8_t RX_STATE_SIZE = 16;
   // NO_ACK transmission completes in ~260 us; anything longer means the radio
   // is wedged and the loop must not stall on it.
-  static constexpr uint32_t TX_TIMEOUT_MS = 5;
-  static constexpr uint32_t RX_HOP_INTERVAL_MS = 4;
+  static constexpr uint32_t TX_TIMEOUT_MS = 2;
+  static constexpr uint32_t RX_HOP_INTERVAL_MS = 3;
+  static constexpr uint32_t RADIO_CHECK_INTERVAL_MS = 10000;
 
   void setup() override;
   void loop() override;
@@ -109,12 +114,11 @@ class XiaomiLightbarHub : public Component,
   bool configure_radio_();
   bool radio_profile_ok_();
   void select_channel_(uint8_t channel);
-  bool read_packet_(uint8_t *packet);
+  bool read_packet_();
   bool transmit_(const uint8_t *packet);
   uint8_t next_sequence_(uint32_t serial);
   RxState &rx_state_for_(uint32_t serial);
   void enqueue_(const uint8_t *frame);
-  void on_radio_data_(const uint8_t *raw, uint8_t len);
   void handle_packet_(const uint8_t *data);
 
   GPIOPin *ce_pin_{nullptr};
@@ -137,6 +141,8 @@ class XiaomiLightbarHub : public Component,
   bool radio_ready_{false};
   bool lights_initialized_{false};
   uint32_t last_profile_check_ms_{0};
+  uint32_t last_crc_warn_ms_{0};
+  uint16_t crc_fail_count_{0};
 
   std::map<uint32_t, uint8_t> tx_sequence_;
   RxState rx_state_[RX_STATE_SIZE];

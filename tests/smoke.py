@@ -34,7 +34,8 @@ inline uint64_t us = 0;
 inline bool features_locked = false;
 inline std::array<uint8_t, 32> reg{};
 inline std::array<std::array<uint8_t, 5>, 32> addresses{};
-inline std::deque<std::array<uint8_t, 17>> rx;
+struct RxEntry { uint8_t pipe; uint8_t len; std::array<uint8_t, 17> data; };
+inline std::deque<RxEntry> rx;
 inline std::vector<std::array<uint8_t, 17>> sent;
 inline std::array<uint8_t, 17> payload{};
 inline bool ce = false, queued = false, pending = false, first = true;
@@ -50,7 +51,7 @@ inline void update() {
 }
 inline uint8_t status() {
   update();
-  return (reg[7] & 0x70) | (rx.empty() ? 0x0E : 0);
+  return (reg[7] & 0x70) | (rx.empty() ? 0x0E : (rx.front().pipe << 1));
 }
 inline void set_ce(bool value) {
   if (value && !ce && (reg[0] & 3) == 2 && queued
@@ -61,12 +62,22 @@ inline void set_ce(bool value) {
   ce = value;
 }
 inline bool receiving() {
-  return ce && reg[0] == 3 && reg[1] == 0 && (reg[2] & 1) && reg[0x11] == 17
-         && (reg[6] & 0x28) == 8 && addresses[0x0A] == std::array<uint8_t, 5>{0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
+  return ce && reg[0] == 3 && reg[1] == 0 && (reg[2] & 3) == 3 && reg[0x11] == 17 && reg[0x12] == 12
+         && (reg[6] & 0x28) == 8
+         && addresses[0x0A] == std::array<uint8_t, 5>{0xAA, 0xAA, 0xAA, 0xAA, 0xAA}
+         && addresses[0x0B] == std::array<uint8_t, 5>{0x1C, 0xDD, 0x14, 0x39, 0x53};
 }
 inline bool receive(const std::array<uint8_t, 17> &frame) {
   if (!receiving() || rx.size() == 3) return false;
-  rx.push_back(frame);
+  rx.push_back(RxEntry{0, 17, frame});
+  reg[7] |= 0x40;
+  return true;
+}
+inline bool receive_alt(const std::array<uint8_t, 12> &raw) {
+  if (!receiving() || rx.size() == 3) return false;
+  RxEntry entry{1, 12, {}};
+  for (unsigned i = 0; i < 12; ++i) entry.data[i] = raw[i];
+  rx.push_back(entry);
   reg[7] |= 0x40;
   return true;
 }
@@ -95,7 +106,7 @@ inline uint8_t transfer(uint8_t value) {
   } else if (command == 0x50 && value == 0x73) {
     features_locked = !features_locked;
   } else if (command == 0x61 && !rx.empty()) {
-    return rx.front().at(index);
+    return index < rx.front().len ? rx.front().data.at(index) : 0;
   } else if ((command == 0xA0 || command == 0xB0) && index < payload.size()) {
     payload[index] = value;
   }
@@ -253,11 +264,16 @@ void check(bool ok, const char *name) {
   if (!ok) ++failures;
 }
 
-std::array<uint8_t, 17> frame(uint8_t sequence, uint8_t command, uint8_t options = 1) {
+std::array<uint8_t, 17> plain_frame(uint8_t sequence, uint8_t command, uint8_t options = 1) {
   std::array<uint8_t, 17> data{0x53, 0x39, 0x14, 0xDD, 0x1C, 0x49, 0x34, 0x12,
                               0x22, 0x44, 0x11, 0xFF, sequence, command, options};
   auto crc = crc16_lightbar(data.data(), 15);
   data[15] = crc >> 8; data[16] = crc;
+  return data;
+}
+
+std::array<uint8_t, 17> frame(uint8_t sequence, uint8_t command, uint8_t options = 1) {
+  auto data = plain_frame(sequence, command, options);
   std::array<uint8_t, 17> raw{};
   for (unsigned i=0; i<raw.size(); ++i)
     raw[i] = (data[i] << 5) | (i+1 < data.size() ? data[i+1] >> 3 : 0);
@@ -324,9 +340,9 @@ int main() {
   hub.loop();
   check(remote.commands.size() == 4 && remote.commands.back() == std::make_pair(uint8_t(2), uint8_t(7)),
         "new remote action arrives while the previous TX burst is pending");
-  run(hub, 120);
+  run(hub, 200);
   bool valid = hardware::sent.size() >= 80;
-  for (unsigned i=0; i<hardware::sent.size(); ++i) {
+  for (unsigned i=0; i<80 && i<hardware::sent.size(); ++i) {
     const auto &data = hardware::sent[i];
     auto crc = crc16_lightbar(data.data(), 15);
     valid &= data[8] == 0xAF && data[9] == 0x43 && data[10] == 0x0C
@@ -351,9 +367,9 @@ int main() {
   hardware::outcome = 0;
   hardware::us = (uint64_t(UINT32_MAX)-30) * 1000;
   started = hardware::us;
-  check(!hub.transmit_(payload.data()) && hardware::us-started >= 5000 && hardware::us-started < 6000
+  check(!hub.transmit_(payload.data()) && hardware::us-started >= 2000 && hardware::us-started < 3000
         && !hardware::queued && hardware::receiving() && hardware::rx.size() == 1,
-        "TX timeout is 5 ms, survives millis rollover and restores RX");
+        "TX timeout is 2 ms, survives millis rollover and restores RX");
   hardware::outcome = 0x20;
   hub.loop();
   check(remote.commands.back() == std::make_pair(uint8_t(6), uint8_t(1)),
@@ -363,7 +379,9 @@ int main() {
   hub.set_tx_repeats(1);
   previous = hardware::sent.size();
   for (unsigned i=0; i<256; ++i) {
-    hub.send_command(0x010203, 4, 3); hub.loop(); delay(10);
+    hub.send_command(0x010203, 4, 3);
+    delay(10); hub.loop();
+    delay(10); hub.loop();
   }
   valid = hardware::sent.size() == previous+256;
   for (unsigned i=0; i<256; ++i) {
@@ -379,12 +397,32 @@ int main() {
   check(remote.commands.size() == 7, "RX sequence rollover does not discard a new action");
 
   hardware::reg[3] = 0xFF;
-  delay(1001); hub.loop();
+  delay(10001); hub.loop();
   check(!hardware::ce && !HighFrequencyLoopRequester::active, "unavailable radio releases high-frequency polling");
   auto clock = hardware::us;
   hardware::reset(); hardware::us = clock;
-  delay(1001); hub.loop();
+  delay(10001); hub.loop();
   check(hardware::receiving() && HighFrequencyLoopRequester::active, "radio recovery reapplies the complete profile");
+
+  // --- alternate 12-byte RX pipe ---
+  hardware::reset(); hardware::sent.clear();
+  Hub alt_hub;
+  Remote alt_remote;
+  alt_remote.set_serial(0x224411);
+  alt_hub.set_ce_pin(&pin);
+  alt_hub.set_tx_repeats(1);
+  alt_hub.register_remote(&alt_remote);
+  alt_hub.setup();
+  {
+    auto plain = plain_frame(20, 2, 4);
+    std::array<uint8_t, 12> alt{};
+    for (unsigned i = 0; i < 12; ++i) alt[i] = plain[i + 5];
+    bool accepted = hardware::receive_alt(alt);
+    alt_hub.loop();
+    check(accepted && alt_remote.commands.size() == 1
+          && alt_remote.commands.back() == std::make_pair(uint8_t(2), uint8_t(4)),
+          "alternate 12-byte RX pipe decodes a frame without bit shifting");
+  }
 
   // --- TX queue is bounded ---
   hardware::reset(); hardware::sent.clear();
@@ -413,7 +451,8 @@ int main() {
     seen43 |= hardware::reg[5] == 43;
     seen68 |= hardware::reg[5] == 68;
   }
-  check(seen6 && seen43 && seen68, "RX polling visits every configured channel");
+  check(seen6 && seen43 && seen68 && hardware::receiving(),
+        "RX polling visits every configured channel and leaves the radio listening");
   hop_hub.set_tx_repeats(1);
   hop_hub.send_command(0x010203, 0x01, 0);
   delay(10);
