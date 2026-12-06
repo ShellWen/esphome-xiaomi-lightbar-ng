@@ -29,14 +29,7 @@ void XiaomiLightbarHub::setup() {
 void XiaomiLightbarHub::loop() {
   const uint32_t now = millis();
 
-  // Restored light states are only readable after all components have set up.
-  if (!this->lights_initialized_) {
-    for (auto *light : this->lights_)
-      light->initialize_light_state();
-    this->lights_initialized_ = true;
-  }
-
-  if (!this->tx_active_ && now - this->last_profile_check_ms_ >= RADIO_CHECK_INTERVAL_MS) {
+  if (now - this->last_profile_check_ms_ >= RADIO_CHECK_INTERVAL_MS) {
     this->last_profile_check_ms_ = now;
     if (!this->radio_ready_ || !this->radio_profile_ok_()) {
       ESP_LOGW(TAG, "Restoring lightbar radio profile");
@@ -49,30 +42,20 @@ void XiaomiLightbarHub::loop() {
   }
   this->high_frequency_loop_.start();
 
-  if (!this->tx_active_) {
-    uint8_t packet[PAYLOAD_SIZE];
-    for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
-      this->on_radio_data_(packet, sizeof(packet));
-  }
+  uint8_t packet[PAYLOAD_SIZE];
+  for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
+    this->on_radio_data_(packet, sizeof(packet));
 
-  if (this->tx_count_ > 0) {
-    if (!this->tx_active_)
-      this->enter_tx_mode_();
-    const uint32_t tx_now = millis();
-    if (tx_now - this->last_tx_ms_ >= this->tx_interval_) {
-      TxJob &job = this->tx_queue_[this->tx_head_];
-      if (!this->transmit_(job.frame))
-        ESP_LOGW(TAG, "Radio transmission failed");
-      this->last_tx_ms_ = tx_now;
-      if (--job.repeats_left == 0) {
-        this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
-        --this->tx_count_;
-      }
-      if (this->tx_count_ == 0)
-        this->enter_rx_mode_();
+  const uint32_t tx_now = millis();
+  if (this->tx_count_ > 0 && tx_now - this->last_tx_ms_ >= this->tx_interval_) {
+    TxJob &job = this->tx_queue_[this->tx_head_];
+    if (!this->transmit_(job.frame))
+      ESP_LOGW(TAG, "Radio transmission failed");
+    this->last_tx_ms_ = tx_now;
+    if (--job.repeats_left == 0) {
+      this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
+      --this->tx_count_;
     }
-  } else if (this->tx_active_) {
-    this->enter_rx_mode_();
   }
 }
 
@@ -85,6 +68,13 @@ void XiaomiLightbarHub::dump_config() {
                 (unsigned) this->remotes_.size());
   ESP_LOGCONFIG(TAG, "  PA level: %u", static_cast<unsigned>(this->pa_level_));
   ESP_LOGCONFIG(TAG, "  Radio ready: %s", this->radio_ready_ ? "yes" : "no");
+  ESP_LOGCONFIG(TAG, "  Registers: CONFIG=0x%02X EN_AA=0x%02X EN_RX=0x%02X AW=0x%02X RETR=0x%02X CH=0x%02X RF=0x%02X ST=0x%02X PW0=0x%02X DYN=0x%02X FEAT=0x%02X",
+                this->read_register_(nRF24L01::CONFIG), this->read_register_(nRF24L01::EN_AA),
+                this->read_register_(nRF24L01::EN_RXADDR), this->read_register_(nRF24L01::SETUP_AW),
+                this->read_register_(nRF24L01::SETUP_RETR), this->read_register_(nRF24L01::RF_CH),
+                this->read_register_(nRF24L01::RF_SETUP), this->read_register_(nRF24L01::STATUS),
+                this->read_register_(nRF24L01::RX_PW_P0), this->read_register_(nRF24L01::DYNPD),
+                this->read_register_(nRF24L01::FEATURE));
   LOG_PIN("  CE pin: ", this->ce_pin_);
   LOG_SPI_DEVICE(this);
 }
@@ -126,7 +116,7 @@ void XiaomiLightbarHub::send_command(uint32_t serial, uint8_t command, uint8_t o
     this->last_tx_ms_ = millis() - this->tx_interval_;
   this->enqueue_(frame);
   ESP_LOGD(TAG, "Queued command 0x%02X (options 0x%02X) for serial 0x%06X", command, options,
-           serial);
+           (unsigned) serial);
 }
 
 XiaomiLightbarLightBase *XiaomiLightbarHub::get_light(uint32_t serial) {

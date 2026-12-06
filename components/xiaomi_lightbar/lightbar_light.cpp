@@ -41,19 +41,19 @@ light::LightTraits XiaomiLightbarLight::get_traits() {
   return traits;
 }
 
-void XiaomiLightbarLight::initialize_light_state() {
-  if (this->state_ != nullptr)
-    this->assumed_on_ = this->state_->current_values.is_on();
-}
-
 void XiaomiLightbarLight::write_state(light::LightState *state) {
   const bool want_on = state->current_values.is_on();
 
 
   if (this->parent_ == nullptr)
     return;
-
-  // On/off is a toggle at the hardware level, so only send when the state flips.
+  if (!this->state_initialized_) {
+    this->state_initialized_ = true;
+    if (!want_on) {
+      this->assumed_on_ = false;
+      return;
+    }
+  }
   if (want_on != this->assumed_on_) {
     this->parent_->send_command(this->light_serial_, COMMAND_ON_OFF);
     this->assumed_on_ = want_on;

@@ -18,7 +18,6 @@ class XiaomiLightbarLight : public light::LightOutput,
   void write_state(light::LightState *state) override;
 
   // XiaomiLightbarLightBase
-  void initialize_light_state() override;
   void on_remote_command(uint8_t command, uint8_t options) override;
   void request_resync() override;
   void toggle_internal_state() override;
@@ -32,6 +31,7 @@ class XiaomiLightbarLight : public light::LightOutput,
   uint8_t brightness_step_{0};
   bool has_temperature_{false};
   uint8_t temperature_step_{0};
+  bool state_initialized_{false};
 };
 
 }  // namespace xiaomi_lightbar
