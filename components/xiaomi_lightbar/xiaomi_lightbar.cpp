@@ -46,7 +46,7 @@ void XiaomiLightbarHub::loop() {
     this->high_frequency_loop_.start();
   else
     this->high_frequency_loop_.stop();
-  uint8_t packet[PAYLOAD_SIZE];
+  uint8_t packet[RX_PAYLOAD_SIZE];
   for (uint8_t packets = 0; packets < 6 && this->read_packet_(packet); ++packets)
     this->on_radio_data_(packet, sizeof(packet));
 
@@ -165,14 +165,15 @@ XiaomiLightbarHub::RxState &XiaomiLightbarHub::rx_state_for_(uint32_t serial) {
 }
 
 void XiaomiLightbarHub::on_radio_data_(const uint8_t *raw, uint8_t len) {
-  if (len < PAYLOAD_SIZE)
+  if (len < RX_PAYLOAD_SIZE)
     return;
-  uint8_t data[PAYLOAD_SIZE];
-  data[0] = 0x50 | (raw[0] >> 5);
-  for (uint8_t i = 1; i < PAYLOAD_SIZE; i++) {
-    data[i] = static_cast<uint8_t>(((raw[i - 1] >> 1) & 0x0F) << 4) |
-              static_cast<uint8_t>((raw[i - 1] & 0x01) << 3) | static_cast<uint8_t>(raw[i] >> 5);
+  if (raw[0] != PREAMBLE[5] || raw[1] != PREAMBLE[6] || raw[2] != PREAMBLE[7]) {
+    this->rx_foreign_count_++;
+    return;
   }
+  uint8_t data[PAYLOAD_SIZE];
+  memcpy(data, PREAMBLE, sizeof(PREAMBLE));
+  memcpy(data + 8, raw + 3, 9);
   this->handle_packet_(data);
 }
 

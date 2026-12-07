@@ -65,6 +65,7 @@ class XiaomiLightbarHub : public Component,
                                                spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_4MHZ> {
  public:
   static constexpr uint8_t PAYLOAD_SIZE = 17;
+  static constexpr uint8_t RX_PAYLOAD_SIZE = 12;
   static constexpr uint8_t TX_QUEUE_SIZE = 8;
   static constexpr uint8_t RX_STATE_SIZE = 16;
   static constexpr uint32_t TX_TIMEOUT_MS = 95;

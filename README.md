@@ -101,8 +101,8 @@ it instead.
 | `high_frequency_polling` | `true` | Drain RX FIFO on every ESPHome loop tick instead of waiting 16 ms |
 
 SPI mode is fixed to MODE0 (`data_rate: 4MHz` by default); the radio link is
-fixed to 2 Mbps, 17-byte payloads, 5-byte addresses, hardware CRC and auto-ACK
-disabled, and NO_ACK transmission.
+fixed to 2 Mbps, 5-byte addresses (`0x533914DD1C` sync match on RX, `0x55…` on
+TX), hardware CRC and auto-ACK disabled, and NO_ACK transmission.
 
 ### `light`
 

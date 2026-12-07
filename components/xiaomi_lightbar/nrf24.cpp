@@ -8,8 +8,7 @@ namespace xiaomi_lightbar {
 using namespace nRF24L01;
 
 static const uint8_t SEND_ADDRESS[5] = {0x55, 0x55, 0x55, 0x55, 0x55};
-static const uint8_t RECEIVE_ADDRESS[5] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
-
+static const uint8_t RECEIVE_ADDRESS[5] = {0x1C, 0xDD, 0x14, 0x39, 0x53};
 uint8_t XiaomiLightbarHub::read_register_(uint8_t reg) {
   this->enable();
   this->transfer_byte(R_REGISTER | (reg & REGISTER_MASK));
@@ -66,7 +65,7 @@ bool XiaomiLightbarHub::configure_radio_() {
     this->write_register_(FEATURE, 1U << EN_DYN_ACK);
   }
   for (uint8_t pipe = 0; pipe < 6; pipe++)
-    this->write_register_(RX_PW_P0 + pipe, PAYLOAD_SIZE);
+    this->write_register_(RX_PW_P0 + pipe, RX_PAYLOAD_SIZE);
   this->write_register_(SETUP_AW, 3);
   this->write_register_(SETUP_RETR, 0xFF);
   this->write_register_(TX_ADDR, SEND_ADDRESS, sizeof(SEND_ADDRESS));
@@ -99,7 +98,7 @@ bool XiaomiLightbarHub::read_packet_(uint8_t *packet) {
   this->rx_raw_count_++;
   this->enable();
   this->transfer_byte(R_RX_PAYLOAD);
-  this->read_array(packet, PAYLOAD_SIZE);
+  this->read_array(packet, RX_PAYLOAD_SIZE);
   this->disable();
   this->write_register_(STATUS, RF24_RX_DR);
   return true;
@@ -133,7 +132,7 @@ bool XiaomiLightbarHub::transmit_(const uint8_t *packet) {
     this->radio_command_(FLUSH_TX);
 
   this->write_register_(RX_ADDR_P0, RECEIVE_ADDRESS, sizeof(RECEIVE_ADDRESS));
-  this->write_register_(RX_PW_P0, PAYLOAD_SIZE);
+  this->write_register_(RX_PW_P0, RX_PAYLOAD_SIZE);
   this->write_register_(EN_RXADDR, 1);
   this->write_register_(CONFIG, (1U << PWR_UP) | (1U << PRIM_RX));
   this->write_register_(STATUS, RF24_IRQ_ALL);

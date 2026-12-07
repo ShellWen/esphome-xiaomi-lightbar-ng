@@ -62,13 +62,15 @@ inline void set_ce(bool value) {
   ce = value;
 }
 inline bool receiving() {
-  return ce && reg[0] == 3 && reg[1] == 0 && (reg[2] & 1) && reg[0x11] == 17
+  return ce && reg[0] == 3 && reg[1] == 0 && (reg[2] & 1) && reg[0x11] == 12
          && (reg[6] & 0x28) == 8
-         && addresses[0x0A] == std::array<uint8_t, 5>{0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
+         && addresses[0x0A] == std::array<uint8_t, 5>{0x1C, 0xDD, 0x14, 0x39, 0x53};
 }
-inline bool receive(const std::array<uint8_t, 17> &frame) {
+inline bool receive(const std::array<uint8_t, 12> &frame) {
   if (!receiving() || rx.size() == 3) return false;
-  rx.push_back(RxEntry{0, 17, frame});
+  RxEntry entry{0, 12, {}};
+  for (unsigned i = 0; i < 12; ++i) entry.data[i] = frame[i];
+  rx.push_back(entry);
   reg[7] |= 0x40;
   return true;
 }
@@ -262,11 +264,10 @@ std::array<uint8_t, 17> plain_frame(uint8_t sequence, uint8_t command, uint8_t o
   return data;
 }
 
-std::array<uint8_t, 17> frame(uint8_t sequence, uint8_t command, uint8_t options = 1) {
+std::array<uint8_t, 12> frame(uint8_t sequence, uint8_t command, uint8_t options = 1) {
   auto data = plain_frame(sequence, command, options);
-  std::array<uint8_t, 17> raw{};
-  for (unsigned i=0; i<raw.size(); ++i)
-    raw[i] = (data[i] << 5) | (i+1 < data.size() ? data[i+1] >> 3 : 0);
+  std::array<uint8_t, 12> raw{};
+  for (unsigned i = 0; i < 12; ++i) raw[i] = data[i + 5];
   return raw;
 }
 
@@ -319,7 +320,7 @@ int main() {
         "forwarded commands update the local light state");
   check(hardware::sent.size() == 1 && hardware::receiving(), "RX resumes after the first TX repeat");
 
-  auto corrupt = frame(4, 2); corrupt[13] ^= 0x20;
+  auto corrupt = frame(4, 2); corrupt[8] ^= 0x20;
   auto foreign = frame(4, 2); foreign[0] ^= 0x20;
   hardware::receive(frame(3, 5)); hardware::receive(corrupt); hardware::receive(foreign);
   hub.loop();
