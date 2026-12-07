@@ -332,22 +332,17 @@ int main() {
   check(remote.commands.size() == 4 && remote.commands.back() == std::make_pair(uint8_t(2), uint8_t(7)),
         "new remote action arrives while the previous TX burst is pending");
   run(hub, 80);
-  // Commands 1..3 are preempted after 4 copies because later commands are queued;
-  // command 4 has no successor and sends all 20 copies (4 + 4 + 4 + 20 == 32).
-  bool valid = hardware::sent.size() == 32;
-  const std::vector<uint8_t> expected_seq{1,1,1,1, 2,2,2,2, 3,3,3,3,
-      4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4};
-  const std::vector<uint8_t> expected_cmd{1,1,1,1, 4,4,4,4, 5,5,5,5,
-      2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
+  bool valid = hardware::sent.size() == 48;
+  const uint8_t commands[] = {1,4,5,2};
   for (unsigned i=0; i<hardware::sent.size() && valid; ++i) {
     const auto &data = hardware::sent[i];
     auto crc = crc16_lightbar(data.data(), 15);
+    const unsigned group = i < 20 ? 0 : i < 24 ? 1 : i < 28 ? 2 : 3;
     valid &= data[8] == 0xAF && data[9] == 0x43 && data[10] == 0x0C
-             && data[12] == expected_seq[i]
-             && data[13] == expected_cmd[i]
+             && data[12] == group + 1 && data[13] == commands[group]
              && data[15] == (crc >> 8) && data[16] == (crc & 255);
   }
-  check(valid && hardware::receiving(), "forwarding preempts queued tail repeats and completes the final burst");
+  check(valid && hardware::receiving(), "forwarded toggle retains its full burst while queued steps still preempt");
 
   const auto payload = hardware::sent.front();
   hardware::receive(frame(5, 6));
@@ -376,7 +371,7 @@ int main() {
   hub.set_tx_repeats(1);
   previous = hardware::sent.size();
   for (unsigned i=0; i<256; ++i) {
-    hub.send_command(0x010203, 1, 0);
+    hub.send_command(0x010203, COMMAND_RESET, 0);
     delay(10); hub.loop();
     delay(10); hub.loop();
   }
@@ -385,7 +380,7 @@ int main() {
     const auto &data = hardware::sent.at(previous+i);
     auto crc = crc16_lightbar(data.data(), 15);
     valid &= data[8] == 1 && data[9] == 2 && data[10] == 3 && data[12] == uint8_t(i+1)
-             && data[13] == 1 && data[14] == 0 && data[15] == (crc >> 8) && data[16] == (crc & 255);
+             && data[13] == COMMAND_RESET && data[14] == 0 && data[15] == (crc >> 8) && data[16] == (crc & 255);
   }
   check(valid, "per-target sequence wraps from 255 to 0 with valid CRC");
   hardware::receive(frame(255, 3)); hub.loop();
@@ -411,7 +406,7 @@ int main() {
   busy_light.set_serial(0xAF430C);
   queue_hub.register_remote(&busy_remote); queue_hub.register_light(&busy_light);
   for (unsigned i=0; i<Hub::TX_QUEUE_SIZE; ++i)
-    queue_hub.send_command(0x010203, COMMAND_ON_OFF, uint8_t(i+1));
+    queue_hub.send_command(0x010203, COMMAND_RESET, uint8_t(i+1));
   hardware::receive(frame(1, COMMAND_ON_OFF));
   run(queue_hub, 12);
   valid = hardware::sent.size() == Hub::TX_QUEUE_SIZE;
@@ -422,7 +417,7 @@ int main() {
 
   hardware::sent.clear();
   queue_hub.set_tx_repeats(6);
-  queue_hub.send_command(0x010203, COMMAND_ON_OFF);
+  queue_hub.send_command(0x010203, COMMAND_BRIGHTER, 1);
   queue_hub.send_command(0x010203, COMMAND_RESET);
   hardware::outcome = 0x10;
   run(queue_hub, 4);
@@ -430,7 +425,7 @@ int main() {
   run(queue_hub, 12);
   valid = hardware::sent.size() == 10;
   for (unsigned i=0; valid && i<10; ++i)
-    valid = hardware::sent[i][13] == (i < 4 ? COMMAND_ON_OFF : COMMAND_RESET);
+    valid = hardware::sent[i][13] == (i < 4 ? COMMAND_BRIGHTER : COMMAND_RESET);
   check(valid, "four failed attempts cannot preempt the first command before four completed copies");
 
   hardware::sent.clear();
@@ -447,7 +442,7 @@ int main() {
   hardware::reset(); hardware::sent.clear();
   Hub merge_hub;
   merge_hub.set_ce_pin(&pin); merge_hub.set_tx_repeats(1); merge_hub.setup();
-  merge_hub.send_command(0x010203, COMMAND_ON_OFF, 0);   // occupies front
+  merge_hub.send_command(0x010203, COMMAND_RESET, 0);
   merge_hub.send_command(0x010203, COMMAND_DIMMER, 0xFE); // -2
   merge_hub.send_command(0x010203, COMMAND_DIMMER, 0xFD); // -3 -> merges to -5 (0xFB)
   run(merge_hub, 8);
@@ -475,7 +470,7 @@ int main() {
   state.current_values.brightness = 8.0f / 15.0f;
   state.current_values.color_temperature = 153.0f;
   for (unsigned i=0; i<Hub::TX_QUEUE_SIZE-4; ++i)
-    light_hub.send_command(0x010203, COMMAND_ON_OFF);
+    light_hub.send_command(0x010203, COMMAND_RESET);
   light.write_state(&state);
   run(light_hub, 12);
   check(hardware::sent.size() == Hub::TX_QUEUE_SIZE-4 && !state.current_values.on,
@@ -483,16 +478,23 @@ int main() {
   hardware::sent.clear();
   state.current_values.on = true;
   light.write_state(&state);
-  run(light_hub, 12);
-  bool sequence = hardware::sent.size() == 5;
-  if (sequence) {
-    sequence = hardware::sent[0][13] == 0x01 && hardware::sent[0][14] == 0x00
-            && hardware::sent[1][13] == 0x05 && hardware::sent[1][14] == 0xF0
-            && hardware::sent[2][13] == 0x04 && hardware::sent[2][14] == 0x08
-            && hardware::sent[3][13] == 0x02 && hardware::sent[3][14] == 0xF0
-            && hardware::sent[4][13] == 0x03 && hardware::sent[4][14] == 0x0F;
+  light_hub.loop();
+  bool sequence = hardware::sent.size() == 1 && hardware::sent.front()[13] == COMMAND_ON_OFF;
+  for (unsigned copy=1; copy<20; ++copy) {
+    delay(5); light_hub.loop();
+    sequence &= hardware::sent.size() == copy && hardware::receiving();
+    delay(5); light_hub.loop();
+    sequence &= hardware::sent.size() == copy+1 && hardware::sent.back() == hardware::sent.front();
   }
-  check(sequence, "turning on after initial OFF sync sends toggle, saturate, step");
+  run(light_hub, 12);
+  sequence &= hardware::sent.size() == 24;
+  if (sequence) {
+    sequence = hardware::sent[20][13] == 0x05 && hardware::sent[20][14] == 0xF0
+            && hardware::sent[21][13] == 0x04 && hardware::sent[21][14] == 0x08
+            && hardware::sent[22][13] == 0x02 && hardware::sent[22][14] == 0xF0
+            && hardware::sent[23][13] == 0x03 && hardware::sent[23][14] == 0x0F;
+  }
+  check(sequence, "HA power sends 20 identical spaced copies before calibration with RX active between copies");
 
   previous = hardware::sent.size();
   light.on_remote_command(COMMAND_BRIGHTER, 3);
@@ -523,7 +525,7 @@ int main() {
         "calibrated mid-range brightness change sends a single relative step");
 
   for (unsigned i=0; i<Hub::TX_QUEUE_SIZE-3; ++i)
-    light_hub.send_command(0x010203, COMMAND_ON_OFF);
+    light_hub.send_command(0x010203, COMMAND_RESET);
   light.request_resync();
   run(light_hub, 12);
   previous = hardware::sent.size();

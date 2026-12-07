@@ -53,6 +53,10 @@ void XiaomiLightbarHub::loop() {
   const uint32_t tx_now = millis();
   if (this->tx_count_ > 0 && tx_now - this->last_tx_ms_ >= this->tx_interval_) {
     TxJob &job = this->tx_queue_[this->tx_head_];
+    const bool toggle = job.frame[13] == COMMAND_ON_OFF;
+    const uint8_t repeats = toggle && this->tx_repeats_ < 20 ? 20 : this->tx_repeats_;
+    if (toggle && (job.sent || job.failed) && tx_now - this->last_tx_ms_ < 10)
+      return;
     if (this->transmit_(job.frame)) {
       ++job.sent;
     } else if (++job.failed == 1) {
@@ -60,7 +64,7 @@ void XiaomiLightbarHub::loop() {
                job.frame[13]);
     }
     this->last_tx_ms_ = tx_now;
-    if (job.sent == this->tx_repeats_ || (this->tx_count_ > 1 && job.sent >= 4) || job.failed == this->tx_repeats_) {
+    if (job.sent == repeats || (!toggle && this->tx_count_ > 1 && job.sent >= 4) || job.failed == this->tx_repeats_) {
       if (job.failed == this->tx_repeats_)
         ESP_LOGW(TAG, "TX failure budget exhausted: serial=0x%06X seq=%u sent=%u failed=%u", (unsigned) job.serial,
                  job.frame[12], job.sent, job.failed);

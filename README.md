@@ -96,9 +96,15 @@ it instead.
 | --- | --- | --- |
 | `channel` | `68` | RF channel (2406/2015/2043/2068 MHz are the observed ones) |
 | `pa_level` | `MAX` | `MIN`, `LOW`, `HIGH`, `MAX` |
-| `tx_repeats` | `12` | Target locally completed copies; a waiting command can preempt after 4 completions. The same number of local failures ends a job. |
+| `tx_repeats` | `12` | Target locally completed copies; non-power commands may yield after 4 copies. This also bounds local failures per job. |
 | `tx_interval` | `5ms` | Minimum interval between attempt starts (55 ms from first to last start for 12 copies at ideal cadence) |
 | `high_frequency_polling` | `true` | Drain RX FIFO on every ESPHome loop tick instead of waiting 16 ms |
+
+Power toggles (`0x01`) start without waiting for the rest of the burst. They send at least 20 copies
+of the same sequence at intervals of at least 10 ms, even when calibration or another toggle is
+queued. Larger configured repeat counts and intervals still apply. At defaults the first and last
+attempts span about 190 ms; the radio listens between copies. A local failure budget can still end
+the burst early, and the lamp sends no acknowledgement.
 
 SPI mode is fixed to MODE0 (`data_rate: 4MHz` by default); the radio link is
 fixed to 2 Mbps, 5-byte addresses (`0x533914DD1C` sync match on RX, `0x55…` on
@@ -159,8 +165,9 @@ optional `options`.
   interference, or while other components block the loop. NO_ACK completion only
   means the local transmission finished.
 - HA brightness/temperature are only pushed while the bar is on. After a proxy
-  reboot the state is assumed to match ESPHome's restored light state; use
-  `resync` or `toggle_internal_state` if the physical bar was changed meanwhile.
+  reboot the state is assumed to match ESPHome's restored light state. If the power indication is
+  inverted, press `toggle_internal_state` once: it corrects HA without sending another toggle.
+  `resync` only recalibrates brightness and temperature.
 - Not yet verified on real hardware (see below). The protocol implementation
   follows [lamperez/xiaomi-lightbar-nrf24](https://github.com/lamperez/xiaomi-lightbar-nrf24)
   and [lightbar2mqtt](https://git.pimnel.com/pim/lightbar2mqtt).
