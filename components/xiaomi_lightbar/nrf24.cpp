@@ -91,14 +91,10 @@ bool XiaomiLightbarHub::radio_profile_ok_() {
 
 
 bool XiaomiLightbarHub::read_packet_(uint8_t *packet) {
-  const uint8_t status = this->read_register_(STATUS);
-  const uint8_t pipe = (status >> 1) & 0x07;
-  if (pipe == 7) {
-    if (status & RF24_RX_DR)
-      this->write_register_(STATUS, RF24_RX_DR);
+  const uint8_t fifo = this->read_register_(FIFO_STATUS);
+  if (fifo & (1U << RX_EMPTY))
     return false;
-  }
-  if (this->read_register_(FIFO_STATUS) & (1U << RX_FULL))
+  if (fifo & (1U << RX_FULL))
     this->rx_full_count_++;
   this->rx_raw_count_++;
   this->enable();

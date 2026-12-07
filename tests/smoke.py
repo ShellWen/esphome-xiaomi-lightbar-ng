@@ -149,7 +149,7 @@ template<typename T> class Parented {
   T *parent_{nullptr};
 };
 namespace spi {
-enum { BIT_ORDER_MSB_FIRST, CLOCK_POLARITY_LOW, CLOCK_PHASE_LEADING, DATA_RATE_1MHZ };
+enum { BIT_ORDER_MSB_FIRST, CLOCK_POLARITY_LOW, CLOCK_PHASE_LEADING, DATA_RATE_1MHZ, DATA_RATE_4MHZ };
 template<int, int, int, int> class SPIDevice {
  public:
   void spi_setup() {}
@@ -305,7 +305,7 @@ int main() {
   FakeLight target;
   remote.set_serial(0x224411); remote.set_forward_to(0xAF430C);
   target.set_serial(0xAF430C);
-  hub.set_ce_pin(&pin); hub.set_high_frequency_polling(true); hub.register_remote(&remote); hub.register_light(&target); hub.setup();
+  hub.set_ce_pin(&pin); hub.register_remote(&remote); hub.register_light(&target); hub.setup();
   check(hardware::receiving() && (hardware::reg[7] & 0x70) == 0
         && !hardware::features_locked && HighFrequencyLoopRequester::active,
         "boot unlocks NO_ACK, enters RX and tolerates RF_SETUP bit 0 reading 0");

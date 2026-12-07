@@ -62,7 +62,7 @@ class XiaomiLightbarLightBase {
 
 class XiaomiLightbarHub : public Component,
                          public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,
-                                               spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_1MHZ> {
+                                               spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_4MHZ> {
  public:
   static constexpr uint8_t PAYLOAD_SIZE = 17;
   static constexpr uint8_t TX_QUEUE_SIZE = 8;
@@ -127,7 +127,7 @@ class XiaomiLightbarHub : public Component,
   uint32_t last_tx_ms_{0};
 
   bool radio_ready_{false};
-  bool high_frequency_polling_{false};
+  bool high_frequency_polling_{true};
   uint32_t last_profile_check_ms_{0};
   uint32_t last_stats_ms_{0};
   uint32_t rx_raw_count_{0};

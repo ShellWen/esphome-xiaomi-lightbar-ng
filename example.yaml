@@ -46,7 +46,7 @@ xiaomi_lightbar:
   id: lightbar_hub
   cs_pin: GPIO10
   ce_pin: GPIO4
-  data_rate: 1MHz
+  data_rate: 4MHz
   pa_level: MAX
   channel: 68
   tx_repeats: 20

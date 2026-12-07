@@ -47,7 +47,7 @@ void XiaomiLightbarHub::loop() {
   else
     this->high_frequency_loop_.stop();
   uint8_t packet[PAYLOAD_SIZE];
-  for (uint8_t packets = 0; packets < 3 && this->read_packet_(packet); ++packets)
+  for (uint8_t packets = 0; packets < 6 && this->read_packet_(packet); ++packets)
     this->on_radio_data_(packet, sizeof(packet));
 
   const uint32_t tx_now = millis();

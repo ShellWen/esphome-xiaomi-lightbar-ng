@@ -36,7 +36,9 @@ CONF_OPTIONS = "options"
 # A light bar / remote serial is a 24-bit value, usually written like 0xABCDEF.
 SERIAL_SCHEMA = cv.All(cv.hex_int, cv.Range(min=0, max=0xFFFFFF))
 
-CONFIG_SCHEMA = spi.spi_device_schema(cs_pin_required=True).extend(
+CONFIG_SCHEMA = spi.spi_device_schema(
+    cs_pin_required=True, default_data_rate="4MHz"
+).extend(
     {
         cv.GenerateID(): cv.declare_id(XiaomiLightbarHub),
         cv.Required(CONF_CE_PIN): pins.gpio_output_pin_schema,
@@ -49,7 +51,7 @@ CONFIG_SCHEMA = spi.spi_device_schema(cs_pin_required=True).extend(
         cv.Optional(
             CONF_TX_INTERVAL, default="10ms"
         ): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_HIGH_FREQUENCY_POLLING, default=False): cv.boolean,
+        cv.Optional(CONF_HIGH_FREQUENCY_POLLING, default=True): cv.boolean,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 

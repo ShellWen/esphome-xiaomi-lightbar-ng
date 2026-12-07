@@ -42,7 +42,7 @@ xiaomi_lightbar:
   id: lightbar_hub
   cs_pin: GPIO10
   ce_pin: GPIO4
-  data_rate: 1MHz
+  data_rate: 4MHz
   pa_level: MAX
 
 light:
@@ -98,11 +98,11 @@ it instead.
 | `pa_level` | `MAX` | `MIN`, `LOW`, `HIGH`, `MAX` |
 | `tx_repeats` | `20` | Repeats per command; lower it for lower latency |
 | `tx_interval` | `10ms` | Delay between repeats |
-| `high_frequency_polling` | `false` | Request ESPHome's continuous loop instead of the normal 16 ms tick |
+| `high_frequency_polling` | `true` | Drain RX FIFO on every ESPHome loop tick instead of waiting 16 ms |
 
-SPI mode is fixed to MODE0 (`data_rate: 1MHz`); the radio link is fixed to
-2 Mbps, 17-byte payloads, 5-byte addresses, hardware CRC and auto-ACK disabled,
-and NO_ACK transmission.
+SPI mode is fixed to MODE0 (`data_rate: 4MHz` by default); the radio link is
+fixed to 2 Mbps, 17-byte payloads, 5-byte addresses, hardware CRC and auto-ACK
+disabled, and NO_ACK transmission.
 
 ### `light`
 
