@@ -96,8 +96,8 @@ it instead.
 | --- | --- | --- |
 | `channel` | `68` | RF channel (2406/2015/2043/2068 MHz are the observed ones) |
 | `pa_level` | `MAX` | `MIN`, `LOW`, `HIGH`, `MAX` |
-| `tx_repeats` | `20` | Repeats per command; lower it for lower latency |
-| `tx_interval` | `10ms` | Delay between repeats |
+| `tx_repeats` | `12` | Repeats per command; preempted after 4 copies when a newer command queues |
+| `tx_interval` | `5ms` | Delay between repeats (60 ms per unpreempted command) |
 | `high_frequency_polling` | `true` | Drain RX FIFO on every ESPHome loop tick instead of waiting 16 ms |
 
 SPI mode is fixed to MODE0 (`data_rate: 4MHz` by default); the radio link is

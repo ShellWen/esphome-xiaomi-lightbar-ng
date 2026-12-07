@@ -64,41 +64,75 @@ void XiaomiLightbarLight::write_state(light::LightState *state) {
 
   const uint8_t brightness_step =
       static_cast<uint8_t>(state->current_values.get_brightness() * MAX_STEP + 0.5f);
-  if (!this->has_brightness_ || brightness_step != this->brightness_step_) {
+  if (!this->has_brightness_) {
     this->parent_->send_command(this->light_serial_, COMMAND_DIMMER, OPTION_SATURATE);
     this->parent_->send_command(this->light_serial_, COMMAND_BRIGHTER, brightness_step);
     this->brightness_step_ = brightness_step;
     this->has_brightness_ = true;
+  } else if (brightness_step != this->brightness_step_) {
+    if (brightness_step == 0 || brightness_step == MAX_STEP) {
+      this->parent_->send_command(this->light_serial_, COMMAND_DIMMER, OPTION_SATURATE);
+      this->parent_->send_command(this->light_serial_, COMMAND_BRIGHTER, brightness_step);
+    } else if (brightness_step > this->brightness_step_) {
+      this->parent_->send_command(this->light_serial_, COMMAND_BRIGHTER,
+                                  brightness_step - this->brightness_step_);
+    } else {
+      const int delta = static_cast<int>(brightness_step) - static_cast<int>(this->brightness_step_);
+      this->parent_->send_command(this->light_serial_, COMMAND_DIMMER,
+                                  static_cast<uint8_t>(static_cast<int8_t>(delta)));
+    }
+    this->brightness_step_ = brightness_step;
   }
 
   const uint8_t temperature_step = mireds_to_step(state->current_values.get_color_temperature());
-  if (!this->has_temperature_ || temperature_step != this->temperature_step_) {
+  if (!this->has_temperature_) {
     this->parent_->send_command(this->light_serial_, COMMAND_COOLER, OPTION_SATURATE);
     this->parent_->send_command(this->light_serial_, COMMAND_WARMER, temperature_step);
     this->temperature_step_ = temperature_step;
     this->has_temperature_ = true;
+  } else if (temperature_step != this->temperature_step_) {
+    if (temperature_step == 0 || temperature_step == MAX_STEP) {
+      this->parent_->send_command(this->light_serial_, COMMAND_COOLER, OPTION_SATURATE);
+      this->parent_->send_command(this->light_serial_, COMMAND_WARMER, temperature_step);
+    } else if (temperature_step > this->temperature_step_) {
+      this->parent_->send_command(this->light_serial_, COMMAND_COOLER,
+                                  temperature_step - this->temperature_step_);
+    } else {
+      const int delta = static_cast<int>(temperature_step) - static_cast<int>(this->temperature_step_);
+      this->parent_->send_command(this->light_serial_, COMMAND_WARMER,
+                                  static_cast<uint8_t>(static_cast<int8_t>(delta)));
+    }
+    this->temperature_step_ = temperature_step;
   }
 }
 
+static int decode_step_magnitude(uint8_t options) {
+  const int s = static_cast<int8_t>(options);
+  if (s < 0)
+    return -s > MAX_STEP ? MAX_STEP : -s;
+  return s > MAX_STEP ? MAX_STEP : s;
+}
+
 void XiaomiLightbarLight::on_remote_command(uint8_t command, uint8_t options) {
+  const int mag = decode_step_magnitude(options);
   switch (command) {
     case COMMAND_ON_OFF:
       this->assumed_on_ = !this->assumed_on_;
       break;
     case COMMAND_BRIGHTER:
-      this->brightness_step_ = clamp_step(this->brightness_step_ + options);
+      this->brightness_step_ = clamp_step(this->brightness_step_ + mag);
       this->has_brightness_ = true;
       break;
     case COMMAND_DIMMER:
-      this->brightness_step_ = clamp_step(this->brightness_step_ - options);
+      this->brightness_step_ = clamp_step(this->brightness_step_ - mag);
       this->has_brightness_ = true;
       break;
     case COMMAND_COOLER:
-      this->temperature_step_ = clamp_step(this->temperature_step_ + options);
+      this->temperature_step_ = clamp_step(this->temperature_step_ + mag);
       this->has_temperature_ = true;
       break;
     case COMMAND_WARMER:
-      this->temperature_step_ = clamp_step(this->temperature_step_ - options);
+      this->temperature_step_ = clamp_step(this->temperature_step_ - mag);
       this->has_temperature_ = true;
       break;
     case COMMAND_RESET:

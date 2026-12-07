@@ -53,10 +53,17 @@ void XiaomiLightbarHub::loop() {
   const uint32_t tx_now = millis();
   if (this->tx_count_ > 0 && tx_now - this->last_tx_ms_ >= this->tx_interval_) {
     TxJob &job = this->tx_queue_[this->tx_head_];
+    job.started = true;
     if (!this->transmit_(job.frame))
       ESP_LOGW(TAG, "Radio transmission failed");
     this->last_tx_ms_ = tx_now;
     if (--job.repeats_left == 0) {
+      this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
+      --this->tx_count_;
+    } else if (this->tx_count_ > 1 &&
+               this->tx_repeats_ - job.repeats_left >= 4) {
+      // Once the current command has reached the lamp (>=4 copies), preempt its
+      // remaining tail copies so the next queued step starts immediately.
       this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
       --this->tx_count_;
     }
@@ -105,7 +112,52 @@ uint8_t XiaomiLightbarHub::next_sequence_(uint32_t serial) {
   return seq;
 }
 
-void XiaomiLightbarHub::enqueue_(const uint8_t *frame) {
+void XiaomiLightbarHub::build_frame_(uint8_t *frame, uint32_t serial, uint8_t seq, uint8_t command,
+                                     uint8_t options) {
+  memcpy(frame, PREAMBLE, sizeof(PREAMBLE));
+  frame[8] = (serial >> 16) & 0xFF;
+  frame[9] = (serial >> 8) & 0xFF;
+  frame[10] = serial & 0xFF;
+  frame[11] = 0xFF;
+  frame[12] = seq;
+  frame[13] = command;
+  frame[14] = options;
+  uint16_t crc = crc16_lightbar(frame, 15);
+  frame[15] = (crc >> 8) & 0xFF;
+  frame[16] = crc & 0xFF;
+}
+
+static bool is_relative_step(uint8_t command, uint8_t options) {
+  if (command < COMMAND_COOLER || command > COMMAND_DIMMER || options == OPTION_SATURATE)
+    return false;
+  const int step = static_cast<int8_t>(options);
+  return step >= -15 && step <= 15 && step != 0;
+}
+
+bool XiaomiLightbarHub::try_merge_step_(uint32_t serial, uint8_t command, uint8_t options) {
+  if (this->tx_count_ == 0 || !is_relative_step(command, options))
+    return false;
+  const uint8_t last_idx = (this->tx_tail_ + TX_QUEUE_SIZE - 1) % TX_QUEUE_SIZE;
+  TxJob &last = this->tx_queue_[last_idx];
+  if (last.started || last.serial != serial || last.frame[13] != command ||
+      !is_relative_step(last.frame[13], last.frame[14])) {
+    return false;
+  }
+  const int a = static_cast<int8_t>(last.frame[14]);
+  const int b = static_cast<int8_t>(options);
+  if ((a > 0) != (b > 0))
+    return false;
+  int sum = a + b;
+  if (sum > 15)
+    sum = 15;
+  if (sum < -15)
+    sum = -15;
+  const uint8_t merged = static_cast<uint8_t>(static_cast<int8_t>(sum));
+  this->build_frame_(last.frame, serial, last.frame[12], command, merged);
+  return true;
+}
+
+void XiaomiLightbarHub::enqueue_(uint32_t serial, const uint8_t *frame) {
   if (this->tx_count_ == TX_QUEUE_SIZE) {
     // Drop the oldest job so a stuck queue cannot build seconds of latency.
     this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
@@ -114,27 +166,24 @@ void XiaomiLightbarHub::enqueue_(const uint8_t *frame) {
   }
   TxJob &job = this->tx_queue_[this->tx_tail_];
   memcpy(job.frame, frame, PAYLOAD_SIZE);
+  job.serial = serial;
   job.repeats_left = this->tx_repeats_;
+  job.started = false;
   this->tx_tail_ = (this->tx_tail_ + 1) % TX_QUEUE_SIZE;
   ++this->tx_count_;
 }
 
 void XiaomiLightbarHub::send_command(uint32_t serial, uint8_t command, uint8_t options) {
+  if (this->try_merge_step_(serial, command, options)) {
+    ESP_LOGD(TAG, "Merged step 0x%02X (options 0x%02X) for serial 0x%06X", command, options,
+             (unsigned) serial);
+    return;
+  }
   uint8_t frame[PAYLOAD_SIZE];
-  memcpy(frame, PREAMBLE, sizeof(PREAMBLE));
-  frame[8] = (serial >> 16) & 0xFF;
-  frame[9] = (serial >> 8) & 0xFF;
-  frame[10] = serial & 0xFF;
-  frame[11] = 0xFF;
-  frame[12] = this->next_sequence_(serial);
-  frame[13] = command;
-  frame[14] = options;
-  uint16_t crc = crc16_lightbar(frame, 15);
-  frame[15] = (crc >> 8) & 0xFF;
-  frame[16] = crc & 0xFF;
+  this->build_frame_(frame, serial, this->next_sequence_(serial), command, options);
   if (this->tx_count_ == 0)
     this->last_tx_ms_ = millis() - this->tx_interval_;
-  this->enqueue_(frame);
+  this->enqueue_(serial, frame);
   ESP_LOGD(TAG, "Queued command 0x%02X (options 0x%02X) for serial 0x%06X", command, options,
            (unsigned) serial);
 }

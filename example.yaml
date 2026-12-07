@@ -49,8 +49,8 @@ xiaomi_lightbar:
   data_rate: 4MHz
   pa_level: MAX
   channel: 68
-  tx_repeats: 20
-  tx_interval: 10ms
+  tx_repeats: 12
+  tx_interval: 5ms
 
 light:
   - platform: xiaomi_lightbar

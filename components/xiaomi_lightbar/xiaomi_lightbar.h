@@ -92,7 +92,9 @@ class XiaomiLightbarHub : public Component,
  protected:
   struct TxJob {
     uint8_t frame[PAYLOAD_SIZE];
+    uint32_t serial;
     uint8_t repeats_left;
+    bool started;
   };
   struct RxState {
     uint32_t serial;
@@ -110,7 +112,9 @@ class XiaomiLightbarHub : public Component,
   bool transmit_(const uint8_t *packet);
   uint8_t next_sequence_(uint32_t serial);
   RxState &rx_state_for_(uint32_t serial);
-  void enqueue_(const uint8_t *frame);
+  void build_frame_(uint8_t *frame, uint32_t serial, uint8_t seq, uint8_t command, uint8_t options);
+  bool try_merge_step_(uint32_t serial, uint8_t command, uint8_t options);
+  void enqueue_(uint32_t serial, const uint8_t *frame);
   void on_radio_data_(const uint8_t *raw, uint8_t len);
   void handle_packet_(const uint8_t *data);
 
@@ -118,8 +122,8 @@ class XiaomiLightbarHub : public Component,
   nRF24L01::rf24_pa_dbm_e pa_level_{nRF24L01::RF24_PA_MAX};
   HighFrequencyLoopRequester high_frequency_loop_;
   uint8_t channel_{68};
-  uint8_t tx_repeats_{20};
-  uint32_t tx_interval_{10};
+  uint8_t tx_repeats_{12};
+  uint32_t tx_interval_{5};
 
   TxJob tx_queue_[TX_QUEUE_SIZE];
   uint8_t tx_head_{0};

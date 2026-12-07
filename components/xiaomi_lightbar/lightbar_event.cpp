@@ -42,9 +42,14 @@ void XiaomiLightbarEvent::on_command(uint8_t command, uint8_t options) {
   const std::string action_str(action);
   this->trigger(action_str);  // fires the event entity + on_event automations
 
-  // Rotation triggers get the raw step count; press/hold have no step.
-  const uint8_t step =
-      (command >= COMMAND_COOLER && command <= COMMAND_DIMMER) ? options : 0;
+  // Rotation triggers get the positive step count (1..15); negative two's
+  // complement options (0xFF == -1, 0xFE == -2, ...) are converted to magnitude.
+  uint8_t step = 0;
+  if (command >= COMMAND_COOLER && command <= COMMAND_DIMMER) {
+    const int signed_opt = static_cast<int8_t>(options);
+    const int mag = signed_opt < 0 ? -signed_opt : signed_opt;
+    step = static_cast<uint8_t>(mag > 15 ? 15 : mag);
+  }
   auto it = this->action_triggers_.find(action_str);
   if (it != this->action_triggers_.end()) {
     for (auto *trigger : it->second)

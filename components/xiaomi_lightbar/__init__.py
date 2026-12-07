@@ -47,9 +47,9 @@ CONFIG_SCHEMA = spi.spi_device_schema(
             {"MODE0": spi.SPI_MODE_OPTIONS["MODE0"]}, upper=True
         ),
         cv.Optional(CONF_CHANNEL, default=68): cv.int_range(min=0, max=125),
-        cv.Optional(CONF_TX_REPEATS, default=20): cv.int_range(min=1, max=255),
+        cv.Optional(CONF_TX_REPEATS, default=12): cv.int_range(min=1, max=255),
         cv.Optional(
-            CONF_TX_INTERVAL, default="10ms"
+            CONF_TX_INTERVAL, default="5ms"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_HIGH_FREQUENCY_POLLING, default=True): cv.boolean,
     }

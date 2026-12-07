@@ -306,7 +306,7 @@ int main() {
   FakeLight target;
   remote.set_serial(0x224411); remote.set_forward_to(0xAF430C);
   target.set_serial(0xAF430C);
-  hub.set_ce_pin(&pin); hub.register_remote(&remote); hub.register_light(&target); hub.setup();
+  hub.set_ce_pin(&pin); hub.set_tx_repeats(20); hub.set_tx_interval(10); hub.register_remote(&remote); hub.register_light(&target); hub.setup();
   check(hardware::receiving() && (hardware::reg[7] & 0x70) == 0
         && !hardware::features_locked && HighFrequencyLoopRequester::active,
         "boot unlocks NO_ACK, enters RX and tolerates RF_SETUP bit 0 reading 0");
@@ -330,17 +330,23 @@ int main() {
   hub.loop();
   check(remote.commands.size() == 4 && remote.commands.back() == std::make_pair(uint8_t(2), uint8_t(7)),
         "new remote action arrives while the previous TX burst is pending");
-  run(hub, 200);
-  bool valid = hardware::sent.size() == 80;
-  for (unsigned i=0; i<hardware::sent.size(); ++i) {
+  run(hub, 80);
+  // Commands 1..3 are preempted after 4 copies because later commands are queued;
+  // command 4 has no successor and sends all 20 copies (4 + 4 + 4 + 20 == 32).
+  bool valid = hardware::sent.size() == 32;
+  const std::vector<uint8_t> expected_seq{1,1,1,1, 2,2,2,2, 3,3,3,3,
+      4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4};
+  const std::vector<uint8_t> expected_cmd{1,1,1,1, 4,4,4,4, 5,5,5,5,
+      2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2};
+  for (unsigned i=0; i<hardware::sent.size() && valid; ++i) {
     const auto &data = hardware::sent[i];
     auto crc = crc16_lightbar(data.data(), 15);
     valid &= data[8] == 0xAF && data[9] == 0x43 && data[10] == 0x0C
-             && data[12] == uint8_t(i/20 + 1)
-             && data[13] == std::vector<uint8_t>({1,4,5,2})[i/20]
+             && data[12] == expected_seq[i]
+             && data[13] == expected_cmd[i]
              && data[15] == (crc >> 8) && data[16] == (crc & 255);
   }
-  check(valid && hardware::receiving(), "forwarding preserves target, command, order, CRC and 20 repeats");
+  check(valid && hardware::receiving(), "forwarding preempts queued tail repeats and completes the final burst");
 
   const auto payload = hardware::sent.front();
   hardware::receive(frame(5, 6));
@@ -369,7 +375,7 @@ int main() {
   hub.set_tx_repeats(1);
   previous = hardware::sent.size();
   for (unsigned i=0; i<256; ++i) {
-    hub.send_command(0x010203, 4, 3);
+    hub.send_command(0x010203, 1, 0);
     delay(10); hub.loop();
     delay(10); hub.loop();
   }
@@ -378,7 +384,7 @@ int main() {
     const auto &data = hardware::sent.at(previous+i);
     auto crc = crc16_lightbar(data.data(), 15);
     valid &= data[8] == 1 && data[9] == 2 && data[10] == 3 && data[12] == uint8_t(i+1)
-             && data[13] == 4 && data[14] == 3 && data[15] == (crc >> 8) && data[16] == (crc & 255);
+             && data[13] == 1 && data[14] == 0 && data[15] == (crc >> 8) && data[16] == (crc & 255);
   }
   check(valid, "per-target sequence wraps from 255 to 0 with valid CRC");
   hardware::receive(frame(255, 3)); hub.loop();
@@ -399,10 +405,22 @@ int main() {
   Hub queue_hub;
   queue_hub.set_ce_pin(&pin); queue_hub.set_tx_repeats(1); queue_hub.setup();
   for (unsigned i=0; i<Hub::TX_QUEUE_SIZE + 1; ++i)
-    queue_hub.send_command(0x010203, 4, uint8_t(i+1));
+    queue_hub.send_command(0x010203, 1, uint8_t(i+1));
   run(queue_hub, 12);
   check(hardware::sent.size() == Hub::TX_QUEUE_SIZE && hardware::sent.front()[14] == 2,
         "TX queue drops the oldest command instead of growing without bound");
+
+  // --- unstarted step merging ---
+  hardware::reset(); hardware::sent.clear();
+  Hub merge_hub;
+  merge_hub.set_ce_pin(&pin); merge_hub.set_tx_repeats(1); merge_hub.setup();
+  merge_hub.send_command(0x010203, COMMAND_ON_OFF, 0);   // occupies front
+  merge_hub.send_command(0x010203, COMMAND_DIMMER, 0xFE); // -2
+  merge_hub.send_command(0x010203, COMMAND_DIMMER, 0xFD); // -3 -> merges to -5 (0xFB)
+  run(merge_hub, 8);
+  check(hardware::sent.size() == 2 && hardware::sent[1][12] == 2
+        && hardware::sent[1][13] == COMMAND_DIMMER && hardware::sent[1][14] == 0xFB,
+        "consecutive unstarted relative steps merge into a single burst");
   // --- light absolute state, remote sync, resync ---
   hardware::reset(); hardware::sent.clear();
   Hub light_hub;
@@ -442,6 +460,10 @@ int main() {
   check(hardware::sent.size() == previous && !state.next_write
         && state.current_values.brightness > 10.9f / 15.0f && state.current_values.brightness < 11.1f / 15.0f,
         "forwarded rotation publishes the updated brightness without scheduling a write");
+  light.on_remote_command(COMMAND_DIMMER, 0xFE);  // -2 in two's complement -> 11 - 2 == 9
+  state.loop();
+  check(state.current_values.brightness > 8.9f / 15.0f && state.current_values.brightness < 9.1f / 15.0f,
+        "negative two's-complement remote steps decode to the right magnitude");
   light.on_remote_command(COMMAND_ON_OFF, 0);
   state.loop();
   run(light_hub, 12);
@@ -452,11 +474,19 @@ int main() {
   check(state.current_values.on, "a second forwarded on/off turns the state back on");
 
   previous = hardware::sent.size();
+  state.current_values.brightness = 12.0f / 15.0f;
+  light.write_state(&state);
+  run(light_hub, 6);
+  check(hardware::sent.size() == previous + 1
+        && hardware::sent.back()[13] == COMMAND_BRIGHTER && hardware::sent.back()[14] == 3,
+        "calibrated mid-range brightness change sends a single relative step");
+
+  previous = hardware::sent.size();
   light.request_resync();
   run(light_hub, 12);
   check(hardware::sent.size() == previous + 4
         && hardware::sent[previous][13] == 0x05 && hardware::sent[previous][14] == 0xF0
-        && hardware::sent[previous+1][13] == 0x04 && hardware::sent[previous+1][14] == 11
+        && hardware::sent[previous+1][13] == 0x04 && hardware::sent[previous+1][14] == 12
         && hardware::sent[previous+2][13] == 0x02 && hardware::sent[previous+2][14] == 0xF0
         && hardware::sent[previous+3][13] == 0x03 && hardware::sent[previous+3][14] == 15,
         "resync re-sends the absolute state when the light is on");
@@ -468,16 +498,18 @@ int main() {
   check(hardware::sent.back()[13] == 0x03 && hardware::sent.back()[14] == 0x00,
         "warmest mireds maps to step 0");
 
-  // --- event triggers fan out and pass the step ---
+  // --- event triggers fan out and pass the positive step magnitude ---
   XiaomiLightbarEvent event;
-  XiaomiLightbarActionTrigger first, second;
+  XiaomiLightbarActionTrigger first, second, ccw;
   event.set_serial(0x224411);
   event.add_action_trigger("turn_clockwise", &first);
   event.add_action_trigger("turn_clockwise", &second);
+  event.add_action_trigger("turn_counterclockwise", &ccw);
   event.on_command(COMMAND_BRIGHTER, 5);
-  check(event.last_action == "turn_clockwise" && first.calls.size() == 1 && second.calls.size() == 1
-        && std::get<0>(first.calls[0]) == 5,
-        "multiple triggers for one action all fire with the step");
+  event.on_command(COMMAND_DIMMER, 0xFE);
+  check(event.last_action == "turn_counterclockwise" && first.calls.size() == 1 && second.calls.size() == 1
+        && std::get<0>(first.calls[0]) == 5 && ccw.calls.size() == 1 && std::get<0>(ccw.calls[0]) == 2,
+        "multiple triggers fire and convert two's-complement steps to positive magnitudes");
 
   // --- buttons ---
   hardware::reset(); hardware::sent.clear();
