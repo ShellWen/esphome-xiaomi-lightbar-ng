@@ -23,6 +23,7 @@ class XiaomiLightbarLight : public light::LightOutput,
   void toggle_internal_state() override;
 
  protected:
+  void apply_state_(light::LightState *state, bool resync);
   void publish_state_();
 
   light::LightState *state_{nullptr};

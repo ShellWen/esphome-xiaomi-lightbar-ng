@@ -107,23 +107,21 @@ bool XiaomiLightbarHub::read_packet_(uint8_t *packet) {
 bool XiaomiLightbarHub::transmit_(const uint8_t *packet) {
   this->ce_pin_->digital_write(false);
   this->write_register_(CONFIG, 1U << PWR_UP);
-  this->write_register_(EN_RXADDR, 0);
-  this->write_register_(TX_ADDR, SEND_ADDRESS, sizeof(SEND_ADDRESS));
-  this->write_register_(RX_ADDR_P0, SEND_ADDRESS, sizeof(SEND_ADDRESS));
+  // NO_ACK uses TX_ADDR only; leave the receive pipe configured for the remote.
   this->write_register_(STATUS, RF24_TX_DS | RF24_TX_DF);
   this->enable();
   this->transfer_byte(W_TX_PAYLOAD_NO_ACK);
   this->write_array(packet, PAYLOAD_SIZE);
   this->disable();
+  const uint32_t started = micros();
   this->ce_pin_->digital_write(true);
   delayMicroseconds(130);
 
-  const uint32_t started = millis();
   uint8_t status;
   while (!((status = this->read_register_(STATUS)) & (RF24_TX_DS | RF24_TX_DF))) {
-    if (millis() - started >= TX_TIMEOUT_MS)
+    if (micros() - started >= TX_TIMEOUT_MS * 1000U)
       break;
-    yield();
+    delayMicroseconds(25);
   }
   this->ce_pin_->digital_write(false);
   this->write_register_(STATUS, RF24_TX_DS | RF24_TX_DF);
@@ -131,11 +129,7 @@ bool XiaomiLightbarHub::transmit_(const uint8_t *packet) {
   if (!sent)
     this->radio_command_(FLUSH_TX);
 
-  this->write_register_(RX_ADDR_P0, RECEIVE_ADDRESS, sizeof(RECEIVE_ADDRESS));
-  this->write_register_(RX_PW_P0, RX_PAYLOAD_SIZE);
-  this->write_register_(EN_RXADDR, 1);
   this->write_register_(CONFIG, (1U << PWR_UP) | (1U << PRIM_RX));
-  this->write_register_(STATUS, RF24_IRQ_ALL);
   this->ce_pin_->digital_write(true);
   delayMicroseconds(130);
   return sent;

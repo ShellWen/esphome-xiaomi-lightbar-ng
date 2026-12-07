@@ -68,7 +68,7 @@ class XiaomiLightbarHub : public Component,
   static constexpr uint8_t RX_PAYLOAD_SIZE = 12;
   static constexpr uint8_t TX_QUEUE_SIZE = 8;
   static constexpr uint8_t RX_STATE_SIZE = 16;
-  static constexpr uint32_t TX_TIMEOUT_MS = 95;
+  static constexpr uint32_t TX_TIMEOUT_MS = 5;
   static constexpr uint32_t RADIO_CHECK_INTERVAL_MS = 1000;
 
   void setup() override;
@@ -83,7 +83,8 @@ class XiaomiLightbarHub : public Component,
   void set_tx_interval(uint32_t interval_ms) { this->tx_interval_ = interval_ms; }
   void set_high_frequency_polling(bool enabled) { this->high_frequency_polling_ = enabled; }
 
-  void send_command(uint32_t serial, uint8_t command, uint8_t options = 0x00);
+  bool reserve_tx_slots(uint8_t count) const;
+  bool send_command(uint32_t serial, uint8_t command, uint8_t options = 0x00);
 
   void register_remote(XiaomiLightbarRemoteBase *remote) { this->remotes_.push_back(remote); }
   void register_light(XiaomiLightbarLightBase *light) { this->lights_.push_back(light); }
@@ -93,8 +94,8 @@ class XiaomiLightbarHub : public Component,
   struct TxJob {
     uint8_t frame[PAYLOAD_SIZE];
     uint32_t serial;
-    uint8_t repeats_left;
-    bool started;
+    uint8_t sent;
+    uint8_t failed;
   };
   struct RxState {
     uint32_t serial;
@@ -114,7 +115,6 @@ class XiaomiLightbarHub : public Component,
   RxState &rx_state_for_(uint32_t serial);
   void build_frame_(uint8_t *frame, uint32_t serial, uint8_t seq, uint8_t command, uint8_t options);
   bool try_merge_step_(uint32_t serial, uint8_t command, uint8_t options);
-  void enqueue_(uint32_t serial, const uint8_t *frame);
   void on_radio_data_(const uint8_t *raw, uint8_t len);
   void handle_packet_(const uint8_t *data);
 

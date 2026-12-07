@@ -119,6 +119,7 @@ inline void reset() {
 inline void esp_rom_delay_us(uint32_t us) { hardware::us += us; hardware::update(); }
 namespace esphome {
 inline uint32_t millis() { return uint32_t(hardware::us / 1000); }
+inline uint32_t micros() { return uint32_t(hardware::us); }
 inline void delay(uint32_t ms) { esp_rom_delay_us(ms * 1000); }
 inline void delayMicroseconds(uint32_t us) { esp_rom_delay_us(us); }
 inline void yield() { esp_rom_delay_us(100); }
@@ -353,19 +354,19 @@ int main() {
   hardware::reg[7] |= 0x30;
   auto started = hardware::us;
   auto previous = hardware::sent.size();
-  check(hub.transmit_(payload.data()) && hardware::sent.size() == previous+1 && hardware::us-started < 5000,
+  check(hub.transmit_(payload.data()) && hardware::sent.size() == previous+1 && hardware::us-started < 500,
         "stale TX flags and unread RX cannot cause premature TX completion");
-  check(hardware::receiving() && hardware::rx.size() == 1,
+  check(hardware::receiving() && hardware::rx.size() == 1 && (hardware::status() & 0x40),
         "TX preserves pending RX payload");
   hardware::outcome = 0x10;
-  check(!hub.transmit_(payload.data()) && !hardware::queued && hardware::receiving() && hardware::rx.size() == 1,
+  check(!hub.transmit_(payload.data()) && !hardware::queued && hardware::receiving() && hardware::rx.size() == 1 && (hardware::status() & 0x40),
         "MAX_RT discards unsent TX and resumes RX without flushing it");
   hardware::outcome = 0;
-  hardware::us = (uint64_t(UINT32_MAX)-30) * 1000;
+  hardware::us = UINT32_MAX - 2000;
   started = hardware::us;
-  check(!hub.transmit_(payload.data()) && hardware::us-started >= 95000 && hardware::us-started < 96000
-        && !hardware::queued && hardware::receiving() && hardware::rx.size() == 1,
-        "TX timeout is 95 ms, survives millis rollover and restores RX");
+  check(!hub.transmit_(payload.data()) && hardware::us-started >= 5000 && hardware::us-started < 5300
+        && !hardware::queued && hardware::receiving() && hardware::rx.size() == 1 && (hardware::status() & 0x40),
+        "missing TX status restores RX after 5 ms across micros rollover");
   hardware::outcome = 0x20;
   hub.loop();
   check(remote.commands.back() == std::make_pair(uint8_t(6), uint8_t(1)),
@@ -404,11 +405,43 @@ int main() {
   hardware::reset(); hardware::sent.clear();
   Hub queue_hub;
   queue_hub.set_ce_pin(&pin); queue_hub.set_tx_repeats(1); queue_hub.setup();
-  for (unsigned i=0; i<Hub::TX_QUEUE_SIZE + 1; ++i)
-    queue_hub.send_command(0x010203, 1, uint8_t(i+1));
+  Remote busy_remote;
+  FakeLight busy_light;
+  busy_remote.set_serial(0x224411); busy_remote.set_forward_to(0xAF430C);
+  busy_light.set_serial(0xAF430C);
+  queue_hub.register_remote(&busy_remote); queue_hub.register_light(&busy_light);
+  for (unsigned i=0; i<Hub::TX_QUEUE_SIZE; ++i)
+    queue_hub.send_command(0x010203, COMMAND_ON_OFF, uint8_t(i+1));
+  hardware::receive(frame(1, COMMAND_ON_OFF));
   run(queue_hub, 12);
-  check(hardware::sent.size() == Hub::TX_QUEUE_SIZE && hardware::sent.front()[14] == 2,
-        "TX queue drops the oldest command instead of growing without bound");
+  valid = hardware::sent.size() == Hub::TX_QUEUE_SIZE;
+  for (unsigned i=0; valid && i<Hub::TX_QUEUE_SIZE; ++i)
+    valid = hardware::sent[i][14] == i+1 && hardware::sent[i][10] == 3;
+  check(valid && busy_remote.commands.size() == 1 && busy_light.commands.empty(),
+        "full queue preserves every accepted command and reports the RX event without applying its rejected forward");
+
+  hardware::sent.clear();
+  queue_hub.set_tx_repeats(6);
+  queue_hub.send_command(0x010203, COMMAND_ON_OFF);
+  queue_hub.send_command(0x010203, COMMAND_RESET);
+  hardware::outcome = 0x10;
+  run(queue_hub, 4);
+  hardware::outcome = 0x20;
+  run(queue_hub, 12);
+  valid = hardware::sent.size() == 10;
+  for (unsigned i=0; valid && i<10; ++i)
+    valid = hardware::sent[i][13] == (i < 4 ? COMMAND_ON_OFF : COMMAND_RESET);
+  check(valid, "four failed attempts cannot preempt the first command before four completed copies");
+
+  hardware::sent.clear();
+  queue_hub.send_command(0x010203, COMMAND_ON_OFF);
+  queue_hub.send_command(0x010203, COMMAND_RESET);
+  hardware::outcome = 0x10;
+  run(queue_hub, 6);
+  hardware::outcome = 0x20;
+  run(queue_hub, 8);
+  check(hardware::sent.size() == 6 && hardware::sent.front()[13] == COMMAND_RESET,
+        "persistent TX failure cannot wedge the next command");
 
   // --- unstarted step merging ---
   hardware::reset(); hardware::sent.clear();
@@ -441,6 +474,14 @@ int main() {
   state.current_values.on = true;
   state.current_values.brightness = 8.0f / 15.0f;
   state.current_values.color_temperature = 153.0f;
+  for (unsigned i=0; i<Hub::TX_QUEUE_SIZE-4; ++i)
+    light_hub.send_command(0x010203, COMMAND_ON_OFF);
+  light.write_state(&state);
+  run(light_hub, 12);
+  check(hardware::sent.size() == Hub::TX_QUEUE_SIZE-4 && !state.current_values.on,
+        "an ON write requiring five slots emits no partial toggle or calibration when only four fit");
+  hardware::sent.clear();
+  state.current_values.on = true;
   light.write_state(&state);
   run(light_hub, 12);
   bool sequence = hardware::sent.size() == 5;
@@ -481,12 +522,23 @@ int main() {
         && hardware::sent.back()[13] == COMMAND_BRIGHTER && hardware::sent.back()[14] == 3,
         "calibrated mid-range brightness change sends a single relative step");
 
+  for (unsigned i=0; i<Hub::TX_QUEUE_SIZE-3; ++i)
+    light_hub.send_command(0x010203, COMMAND_ON_OFF);
+  light.request_resync();
+  run(light_hub, 12);
+  previous = hardware::sent.size();
+  state.current_values.brightness = 11.0f / 15.0f;
+  light.write_state(&state);
+  run(light_hub, 12);
+  check(hardware::sent.size() == previous + 1 && hardware::sent.back()[13] == COMMAND_DIMMER
+        && hardware::sent.back()[14] == 0xFF, "rejected resync preserves calibration for the next relative write");
+
   previous = hardware::sent.size();
   light.request_resync();
   run(light_hub, 12);
   check(hardware::sent.size() == previous + 4
         && hardware::sent[previous][13] == 0x05 && hardware::sent[previous][14] == 0xF0
-        && hardware::sent[previous+1][13] == 0x04 && hardware::sent[previous+1][14] == 12
+        && hardware::sent[previous+1][13] == 0x04 && hardware::sent[previous+1][14] == 11
         && hardware::sent[previous+2][13] == 0x02 && hardware::sent[previous+2][14] == 0xF0
         && hardware::sent[previous+3][13] == 0x03 && hardware::sent[previous+3][14] == 15,
         "resync re-sends the absolute state when the light is on");

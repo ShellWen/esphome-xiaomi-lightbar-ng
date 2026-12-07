@@ -96,8 +96,8 @@ it instead.
 | --- | --- | --- |
 | `channel` | `68` | RF channel (2406/2015/2043/2068 MHz are the observed ones) |
 | `pa_level` | `MAX` | `MIN`, `LOW`, `HIGH`, `MAX` |
-| `tx_repeats` | `12` | Repeats per command; preempted after 4 copies when a newer command queues |
-| `tx_interval` | `5ms` | Delay between repeats (60 ms per unpreempted command) |
+| `tx_repeats` | `12` | Target locally completed copies; a waiting command can preempt after 4 completions. The same number of local failures ends a job. |
+| `tx_interval` | `5ms` | Minimum interval between attempt starts (55 ms from first to last start for 12 copies at ideal cadence) |
 | `high_frequency_polling` | `true` | Drain RX FIFO on every ESPHome loop tick instead of waiting 16 ms |
 
 SPI mode is fixed to MODE0 (`data_rate: 4MHz` by default); the radio link is
@@ -146,10 +146,13 @@ optional `options`.
 - Forwarding happens on the ESP32, not through Home Assistant. Commands are
   forwarded with their original command/options bytes after preamble and CRC
   validation and per-serial sequence deduplication.
-- Forwarded commands update the linked `light` entity without re-sending packets.
-- The TX queue holds 8 commands; when full, the oldest is dropped so a burst
-  cannot build seconds of latency. `tx_repeats × tx_interval` is the repeat
-  burst for one command (200 ms at defaults).
+- A full TX queue preserves its 8 accepted commands. A compatible trailing step can still merge;
+  otherwise new commands are rejected with `TX queue busy`. Multi-command light writes are admitted
+  together. A rejected forward still fires the remote event but does not update the linked light.
+- `Local TX failed` means the radio did not report a successful transmission. Each attempt waits
+  up to 5 ms for a completion flag before restoring RX. At `VERBOSE`, `RX action` identifies the
+  original remote sequence, and `TX done` reports the proxy sequence and local success/failure counts.
+  The two serials have independent sequence counters; neither `Queued command` nor `TX done` is a lamp ACK.
 - A missing or reset radio is detected once per second and the full profile is
   restored. Reception resumes after every packet, including failed transmissions.
 - The nRF24 is half-duplex: packets can be missed while transmitting, during RF
